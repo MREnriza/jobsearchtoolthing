@@ -1,11 +1,14 @@
 """Component 3 — Cover Letter Creation tab.
 
-UI for the pipeline in ``app_core.generate_cover_letter_docx``: checks
-that exactly one CV PDF is in ``user_data/userCV/`` (re-checked every
-2 s) and that an AI API key is set, takes a job-posting URL, then runs
-generation on a background thread — progress and result come back via
-a queue polled with ``after`` — and offers to open the generated DOCX
-or its folder in ``user_data/cover letters/``.
+UI for the pipeline in ``app_core.generate_cover_letter_docx``. Card 1
+("Your Details") holds the contact fields printed into the letterhead
+(validated as you type, auto-saved to ``user_data/user_details.json``
+once valid) plus the CV import/check (exactly one PDF in
+``user_data/userCV/``, re-checked every 2 s). The tab also checks that
+an AI API key is set, takes a job-posting URL, then runs generation on
+a background thread — progress and result come back via a queue polled
+with ``after`` — and offers to open the generated DOCX or its folder
+in ``user_data/cover letters/``.
 """
 import os
 import queue
@@ -33,17 +36,22 @@ from .app_core import (
     SURFACE_ALT,
     TEXT,
     USER_CV_DIR,
+    USER_DETAIL_FIELDS,
     cover_salutation,
     ensure_ai_config,
     ensure_cover_directories,
     extract_pdf_text,
     find_cv_files,
     generate_cover_letter_docx,
+    normalize_user_details,
     read_ai_config,
+    read_user_details,
+    save_user_details,
+    validate_user_details,
 )
 
 class CoverLetterTab(ttk.Frame):
-    """Generate a cover-letter DOCX from a CV PDF and a job-posting URL."""
+    """Generate a cover-letter DOCX from your details/CV and a posting URL."""
 
     CV_WATCH_INTERVAL_MS = 2000
 
@@ -60,11 +68,36 @@ class CoverLetterTab(ttk.Frame):
         self._cv_signature = None
         self._last_docx = None
         self._progress_queue = queue.Queue()
+        self._status_is_default = True
+        self._details_save_job = None
+        self._details_load_error = None
+
+        # Contact details for the letterhead, loaded from
+        # user_data/user_details.json; validation/saving lives in app_core.
+        try:
+            saved_details = read_user_details()
+        except Exception as exc:  # e.g. corrupt JSON: start blank, surface it in the UI
+            saved_details = {}
+            self._details_load_error = str(exc)
+        self.detail_vars = {
+            key: tk.StringVar(value=saved_details.get(key, ""))
+            for key, _label in USER_DETAIL_FIELDS
+        }
+        self._detail_entries = {}
 
         self._make_fonts()
         self._build_ui()
         self.refresh()
+        self.bind("<Destroy>", self._cancel_details_save_on_destroy, add="+")
         self.after(self.CV_WATCH_INTERVAL_MS, self._watch_cv_folder)
+
+    def _cancel_details_save_on_destroy(self, event):
+        if event.widget is self and self._details_save_job is not None:
+            try:
+                self.after_cancel(self._details_save_job)
+            except tk.TclError:
+                pass
+            self._details_save_job = None
 
     def _make_fonts(self):
         base = tkfont.nametofont("TkDefaultFont")
@@ -135,12 +168,44 @@ class CoverLetterTab(ttk.Frame):
             anchor="w",
         ).pack(anchor="w", pady=(5, 0))
 
-        self.cv_card = self._card(
+        self.details_card = self._card(
             self.inner,
-            "1. Your CV",
-            "One PDF only. Put it in user_data/userCV or import it here.",
+            "1. Your Details",
+            "Printed in the letterhead of every letter. Stored only on this PC "
+            "(user_data/user_details.json) and saved automatically once valid.",
         )
-        self.cv_state_frame = tk.Frame(self.cv_card, bg=SURFACE)
+
+        fields = tk.Frame(self.details_card, bg=SURFACE)
+        fields.pack(fill="x")
+        fields.columnconfigure(0, weight=1)
+        fields.columnconfigure(1, weight=1)
+        for index, (key, label) in enumerate(USER_DETAIL_FIELDS):
+            row, col = divmod(index, 2)
+            tk.Label(
+                fields, text=label, font=self._small_font, bg=SURFACE, fg=MUTED,
+            ).grid(row=row * 2, column=col, sticky="w", padx=(0 if col == 0 else 10, 0))
+            entry = ttk.Entry(
+                fields, textvariable=self.detail_vars[key], font=self._body_font
+            )
+            entry.grid(
+                row=row * 2 + 1, column=col, sticky="ew",
+                padx=(0 if col == 0 else 10, 0), pady=(2, 8),
+            )
+            self._detail_entries[key] = entry
+            self.detail_vars[key].trace_add("write", lambda *_: self._on_details_changed())
+
+        self.details_status_label = tk.Label(
+            fields, text="", font=self._small_font, bg=SURFACE, fg=MUTED,
+            anchor="w", justify="left", wraplength=760,
+        )
+        self.details_status_label.grid(row=4, column=0, columnspan=2, sticky="w")
+
+        tk.Label(
+            self.details_card,
+            text="CV — one PDF only. Put it in user_data/userCV or import it here:",
+            font=self._section_font, bg=SURFACE, fg=TEXT, anchor="w",
+        ).pack(fill="x", pady=(12, 6))
+        self.cv_state_frame = tk.Frame(self.details_card, bg=SURFACE)
         self.cv_state_frame.pack(fill="x")
 
         url_body = self._card(
@@ -226,26 +291,104 @@ class CoverLetterTab(ttk.Frame):
             self.canvas.yview_scroll(int(-1 * (delta / 120)), "units")
 
     def refresh(self):
+        self._sync_details_ui()
         self._refresh_cv_state()
         self._check_ai_config()
         self._update_generate_state()
 
-    def _set_status(self, text, color=MUTED):
+    def _set_status(self, text, color=MUTED, *, is_default=False):
         self.status_var.set(text)
         self.status_label.configure(fg=color)
+        self._status_is_default = is_default
 
     def _default_status(self):
         if self.busy:
             return
         cv_files = find_cv_files()
         if len(cv_files) != 1:
-            self._set_status("Import a CV PDF to begin.", MUTED if not cv_files else DANGER)
+            self._set_status(
+                "Import a CV PDF to begin.", MUTED if not cv_files else DANGER, is_default=True
+            )
+        elif self._details_errors():
+            self._set_status(
+                f"Fill in Your Details: {self._details_errors()[0]}",
+                DANGER if self._details_entered_something() else MUTED,
+                is_default=True,
+            )
         elif not self._ai_ready:
-            self._set_status(self._ai_note, DANGER)
+            self._set_status(self._ai_note, DANGER, is_default=True)
         elif not self.url_var.get().strip():
-            self._set_status("Paste a job-posting URL, then generate the letter.", MUTED)
+            self._set_status(
+                "Paste a job-posting URL, then generate the letter.", MUTED, is_default=True
+            )
         else:
-            self._set_status("Ready to create a cover letter.", SUCCESS)
+            self._set_status("Ready to create a cover letter.", SUCCESS, is_default=True)
+
+    # ------------------------------------------------------------- details
+    def _details_values(self):
+        return normalize_user_details({key: var.get() for key, var in self.detail_vars.items()})
+
+    def _details_errors(self):
+        return validate_user_details(self._details_values())
+
+    def _details_entered_something(self):
+        return any(var.get().strip() for var in self.detail_vars.values())
+
+    def _sync_details_ui(self):
+        """Show the first validation problem (or the saved state) under the fields."""
+        if not hasattr(self, "details_status_label"):
+            return []
+        errors = self._details_errors()
+        if self._details_load_error:
+            self.details_status_label.configure(
+                text=f"Could not load saved details: {self._details_load_error}", fg=DANGER
+            )
+        elif errors:
+            self.details_status_label.configure(
+                text=errors[0],
+                fg=DANGER if self._details_entered_something() else MUTED,
+            )
+        else:
+            self.details_status_label.configure(
+                text="Details are saved on this PC and will be printed in the letterhead.",
+                fg=SUCCESS,
+            )
+        self._update_generate_state()
+        return errors
+
+    def _on_details_changed(self):
+        if self._details_save_job is not None:
+            try:
+                self.after_cancel(self._details_save_job)
+            except tk.TclError:
+                pass
+            self._details_save_job = None
+        errors = self._sync_details_ui()
+        if not errors:
+            self._details_save_job = self.after(500, self._save_details)
+        if not self.busy and self._status_is_default:
+            self._default_status()
+
+    def _save_details(self):
+        self._details_save_job = None
+        if self._details_errors():
+            return
+        try:
+            save_user_details(self._details_values())
+        except Exception as exc:
+            self.details_status_label.configure(text=str(exc), fg=DANGER)
+            return
+        self._details_load_error = None
+        self._sync_details_ui()
+
+    def _focus_first_invalid_detail(self, errors):
+        for key, label in USER_DETAIL_FIELDS:
+            if any(error.startswith(f"{label}:") for error in errors):
+                entry = self._detail_entries.get(key)
+                if entry is not None:
+                    entry.focus_set()
+                    entry.select_range(0, "end")
+                return
 
     def _clear_cv_state(self):
         for child in self.cv_state_frame.winfo_children():
@@ -425,7 +568,13 @@ class CoverLetterTab(ttk.Frame):
         if not hasattr(self, "generate_button"):
             return
         url_ready = bool(self.url_var.get().strip())
-        can_generate = self._cv_ready and self._ai_ready and url_ready and not self.busy
+        can_generate = (
+            self._cv_ready
+            and not self._details_errors()
+            and self._ai_ready
+            and url_ready
+            and not self.busy
+        )
         self.generate_button.configure(state="normal" if can_generate else "disabled")
 
     def _import_cv(self):
@@ -473,6 +622,16 @@ class CoverLetterTab(ttk.Frame):
             self._refresh_cv_state()
             messagebox.showwarning(APP_TITLE, "Add exactly one CV PDF to user_data/userCV first.", parent=self)
             return
+        detail_errors = self._details_errors()
+        if detail_errors:
+            self._sync_details_ui()
+            self._focus_first_invalid_detail(detail_errors)
+            messagebox.showwarning(
+                APP_TITLE,
+                "Please fix your details:\n\n" + "\n".join(detail_errors),
+                parent=self,
+            )
+            return
         if not self._ai_ready:
             self._check_ai_config()
             messagebox.showwarning(APP_TITLE, self._ai_note, parent=self)
@@ -485,16 +644,20 @@ class CoverLetterTab(ttk.Frame):
         self.generate_button.configure(state="disabled")
         self._set_status("Starting…", ACCENT)
 
-        thread = threading.Thread(target=self._worker, args=(url,), daemon=True)
+        thread = threading.Thread(
+            target=self._worker, args=(url, self._details_values()), daemon=True
+        )
         thread.start()
         self.after(100, self._poll_worker)
 
-    def _worker(self, url):
+    def _worker(self, url, user_details):
         def report(message):
             self._progress_queue.put(("progress", message))
 
         try:
-            docx_path, result = generate_cover_letter_docx(url, progress=report)
+            docx_path, result = generate_cover_letter_docx(
+                url, user_details=user_details, progress=report
+            )
         except Exception as exc:
             self._progress_queue.put(("error", exc))
         else:

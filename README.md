@@ -26,20 +26,20 @@ You need Windows 10/11. There is **no installer and nothing to uninstall** — t
 2. Get the code: download the repo ZIP (green **Code** button on GitHub) and extract it anywhere, or `git clone <repo-url>`.
 3. Double-click **`run_app.bat`** in the extracted folder. The first run creates a `.venv` folder, installs the single dependency (PyMuPDF, needs internet), then starts the app. Later runs just start it.
 
-> Customising note (exe users): the exe bundles its copy of `assets/` (Word template, company list, AI prompt) at build time. Edit those files *before* building, or use Option B, for your changes to take effect — the exe does not re-read the `assets` folder on disk. From source, edits apply immediately (`Reload CSV` on the Companies tab).
+> Customising note (exe users): the exe bundles its copy of `assets/` (Word template design, company list, AI prompt) at build time. Edit those files *before* building, or use Option B, for design/data changes to take effect — the exe does not re-read the `assets` folder on disk. From source, edits apply immediately (`Reload CSV` on the Companies tab). Your contact details need no template editing: the **Your Details** fields are inserted into the letterhead placeholders at generation time, in both the exe and source runs.
 
 ### First run & the three tabs
 
 - **Job Tracking** — fill in Job Role, Company and Country, press **Submit** (status/date are automatic). Double-click any cell to edit it (Enter saves, Esc cancels), click headers to sort, use the filters to search, and **Import CSV…** to load a spreadsheet (the dialog explains the format and can save a sample template). Everything saves instantly to `user_data/job_tracker.csv`.
 - **Companies** — expand a sector, then click a company card. That opens a Google search for `"<company> NL careers"` in a **new browser tab**.
-- **Cover Letter Creation** — one-time setup: (1) click **Open AI settings**, paste your own API key into `user_data/ai_settings.json` (default provider is Groq — create a free key with the provider and paste it after `"api_key":`; keep this file private, it's your credential); (2) import exactly **one** CV PDF via **Import CV PDF** (it must contain selectable text — scanned/image PDFs can't be read) — or open `assets/templatecoverletter.docx` in Word and replace the `[Your Name]` / `[your.email@example.com]` / `[Your Phone Number]` / `[City, Country]` placeholders with your own details and save; (3) paste a public job-posting URL and press **Generate cover letter**. Letters land in `user_data/cover letters/` — **read and edit them before sending**; the AI can make mistakes. Generate stays greyed-out until the CV, API key and URL are all in place.
+- **Cover Letter Creation** — setup: (1) in the **1. Your Details** card, fill in your Name, Email, Phone and City, Country — these are printed in every letter's letterhead/signature; they're validated as you type (the hint under the fields shows what's wrong) and saved automatically to `user_data/user_details.json` on this PC only, ready-filled next time you open the app; (2) import exactly **one** CV PDF via **Import CV PDF** (it must contain selectable text — scanned/image PDFs can't be read); (3) click **Open AI settings** and paste your own API key into `user_data/ai_settings.json` (default provider is Groq — create a free key with the provider and paste it after `"api_key":`; keep this file private, it's your credential); (4) paste a public job-posting URL and press **Generate cover letter**. Letters land in `user_data/cover letters/` — **read and edit them before sending**; the AI can make mistakes. Generate stays greyed-out until the details, CV, API key and URL are all in place.
 
 Cover-letter generation sends your CV text and the posting to the AI provider you configured (and Companies searches go to Google); tracking data itself never leaves your PC.
 
 ### Troubleshooting
 
 - **"Missing template/prompt/company CSV" errors (exe):** you moved/renamed the exe in a way that lost its bundle — re-download or rebuild it.
-- **Generate button disabled:** check the status card — exactly one CV PDF in `user_data/userCV/`, a real key in `ai_settings.json`, and a non-empty URL.
+- **Generate button disabled:** check the status card and the hint under **Your Details** — all four detail fields valid (real email, 7–15-digit phone, location as “City, Country”), exactly one CV PDF in `user_data/userCV/`, a real key in `ai_settings.json`, and a non-empty URL.
 - **Posting URL fails:** some sites need login or block bots; use the public careers-page URL. Workday links are handled specially.
 - **My data disappeared:** `user_data` is created relative to the exe's location (see Option A) — your old data is in the previous location's `user_data` folder.
 
@@ -51,7 +51,7 @@ $env:PYTHONPATH = (Resolve-Path .\src).Path
 py -m job_tracker_app
 ```
 
-On first run the app creates `user_data/` (plus `ai_settings.json` when the Cover Letter tab is used). To generate a cover letter you also need: exactly **one** CV PDF in `user_data/userCV/` and an API key in `user_data/ai_settings.json` (see [Cover letters](#3-cover-letter-creation)).
+On first run the app creates `user_data/` (plus `ai_settings.json` and `user_details.json` when the Cover Letter tab is used). To generate a cover letter you also need: valid **Your Details** fields, exactly **one** CV PDF in `user_data/userCV/`, and an API key in `user_data/ai_settings.json` (see [Cover letters](#3-cover-letter-creation)).
 
 ## Project layout
 
@@ -65,7 +65,7 @@ src/job_tracker_app/
   companies_tab.py   Component 2: Companies tab (sector accordions + cards)
   cover_letter_tab.py Component 3: Cover Letter tab (CV check, URL, background generation)
 assets/              Shipped read-only data: icons, company CSV, AI prompt, DOCX template
-user_data/           Local, private: your applications CSV, CV, AI settings, generated letters
+user_data/           Local, private: applications CSV, CV, AI settings, your details, generated letters
                      (.gitkeep placeholders are tracked so the folder structure exists in a clone;
                      everything else in here is git-ignored — never commit it, see below)
 release/             Built job_tracker_app.exe (exe git-ignored, distributed via GitHub Releases;
@@ -108,21 +108,34 @@ To add companies, edit the CSV in `assets/` (keep the header row) and click `Rel
 
 Files: `cover_letter_tab.py` (UI) and the pipeline in `app_core.py` (`generate_cover_letter_docx`).
 
-**Prerequisites** — the Generate button stays disabled until all three hold:
+**Prerequisites** — the Generate button stays disabled until all of these hold:
 
-1. Exactly one PDF in `user_data/userCV/` (the tab watches this folder every 2 s; import via the tab or copy a file in — scanned/image PDFs without selectable text are rejected).
-2. A real API key in `user_data/ai_settings.json` (below).
-3. A non-empty job-posting URL.
+1. **Your Details** fields are all valid (see [Your Details](#your-details-fields) below).
+2. Exactly one PDF in `user_data/userCV/` (the tab watches this folder every 2 s; import via the tab or copy a file in — scanned/image PDFs without selectable text are rejected).
+3. A real API key in `user_data/ai_settings.json` (below).
+4. A non-empty job-posting URL.
+
+#### Your Details fields
+
+Card 1 was renamed from “Your CV” to **Your Details**; the CV import/check now sits underneath the new fields in the same card. The fields are Name, Email, Phone and City, Country (`app_core.USER_DETAIL_FIELDS`). Validation lives in `app_core.validate_user_details()` and runs both live in the tab and again inside `generate_cover_letter_docx()` (fail-fast, before any CV/network work):
+
+- every field required, single-line, no `[`/`]` leftovers from placeholders;
+- Name: 2–80 characters, letters/spaces/hyphens/apostrophes/dots, no digits;
+- Email: valid address shape (max 254 chars, no `..`), and not an `@example.com/.org/.net` placeholder;
+- Phone: digits/spaces/`+ - ( ) .` only (single leading `+`), 7–15 digits;
+- City, Country: both parts present (2+ letters each) in `City, Country` form.
+
+The first problem is shown under the fields (and in the status card) in real time. Once all fields are valid they are auto-saved (500 ms debounce, atomic write) to `user_data/user_details.json` and reloaded on the next start — that file is private local data like the rest of `user_data/`, never committed. `read_user_details()` / `save_user_details()` mirror the `ai_settings.json` helpers.
 
 **Pipeline** (runs on a background thread so the UI stays responsive; progress is shown in the status card):
 
 1. `extract_pdf_text()` reads the CV with PyMuPDF (first 12,000 chars).
 2. `fetch_job_posting()` reads the posting: Workday URLs are converted to Workday's public CXS JSON endpoint; other URLs are fetched as HTML and stripped to text, then up to two linked employer-site pages (about/careers/company) are appended as context. Browser-like headers, retries with backoff, 2 MB cap, 12,000-char cap.
 3. `assets/cover letter prompt.txt` + CV + posting are sent to an OpenAI-compatible `/chat/completions` endpoint (`call_ai_for_letter`). With `"model": "auto"` the best available text model is picked from the provider's `/models` list (cached 10 min; preferred list and scoring in `app_core`, fallback `openai/gpt-oss-120b`). The AI must return JSON (`company_name`, `recipient_name/type`, `body`, `strongest_connections`, `factuality_check`); the body is cleaned so it contains no salutation/sign-off.
-4. `write_filled_docx()` fills `assets/templatecoverletter.docx`: it replaces the paragraphs containing `[Date in…`, `[Company/Hirer Name]` and `[Body here]` in `word/document.xml` (matching visible text, since Word splits placeholders across runs), cloning paragraph/run formatting and copying every other part unchanged. The salutation is built locally (`cover_salutation`) — e.g. `Dear ASML Hiring Team,` — to avoid doubling like "Recruitment Team Hiring Team".
+4. `write_filled_docx()` fills `assets/templatecoverletter.docx`: it replaces the paragraphs containing `[Date in…`, `[Company/Hirer Name]` and `[Body here]` in `word/document.xml` (matching visible text, since Word splits placeholders across runs), cloning paragraph/run formatting and copying every other part unchanged. The salutation is built locally (`cover_salutation`) — e.g. `Dear ASML Hiring Team,` — to avoid doubling like "Recruitment Team Hiring Team". It then swaps the entered **Your Details** values into every `[Your Name]` (header *and* signature), `[your.email@example.com]`, `[Your Phone Number]` and `[City, Country]` placeholder (`_replace_docx_detail` — only the placeholder substring is replaced, other paragraph text survives; a template with a detail hard-coded instead of a placeholder is left untouched), and rewrites the email link target (`mailto:`) in `word/_rels/document.xml.rels` to match.
 5. Output is written atomically to `user_data/cover letters/<Company>_Cover_Letter_<YYYY-MM-DD_HHMMSS>.docx`, then offered via *Open file* / *Open folder location*.
 
-The shipped template is intentionally generic (`[Your Name]`, `[your.email@example.com]`, `[Your Phone Number]`, `[City, Country]`): open it in Word/LibreOffice, replace those placeholders with your own details, and save before generating letters. Do not commit your personalised version (see [Local data](#local-data--do-not-commit)).
+The shipped template is intentionally generic (`[Your Name]`, `[your.email@example.com]`, `[Your Phone Number]`, `[City, Country]`) — never hard-code personal details into it or commit a personalised copy. Enter your details in the **Your Details** fields instead (see above); they are inserted at generation time. If you customise the template *design* in Word, keep those placeholders intact.
 
 **AI settings** (`user_data/ai_settings.json`, created with defaults on first use — never commit your key):
 
@@ -155,10 +168,11 @@ This produces `release/job_tracker_app.exe` and regenerates `job_tracker_app.spe
 | `user_data/job_tracker.csv` | Your tracked applications (Component 1) |
 | `user_data/userCV/*.pdf` | Your CV — exactly one PDF is used |
 | `user_data/ai_settings.json` | AI provider + API key |
+| `user_data/user_details.json` | Your saved Your Details contact fields (letterhead) |
 | `user_data/cover letters/*.docx` | Generated cover letters |
 | `assets/NL_tech_foodtech_fintech_career_pages.csv` | Company index source (Component 2) |
 | `assets/cover letter prompt.txt` | System prompt for cover-letter generation |
-| `assets/templatecoverletter.docx` | Word template with the three `[…]` markers above |
+| `assets/templatecoverletter.docx` | Word template: date/salutation/body markers + generic detail placeholders (never personalise/commit a copy with real details) |
 
 ### Sharing via git (project owner)
 

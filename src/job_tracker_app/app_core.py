@@ -5,11 +5,13 @@
 - Job tracking data: read/write the applications CSV and the companies
   CSV (tolerant headers/delimiters/encodings), date parsing, country
   list and autocomplete ranking helpers (``fold``/``rank_matches``).
-- Cover letters: extract CV text (PyMuPDF), fetch a job posting
-  (Workday CXS endpoint or plain HTML, plus best-effort employer pages),
-  call an OpenAI-compatible chat API (``model: "auto"`` picks the best
-  listed text model), normalise the JSON reply, and fill the DOCX
-  template by replacing its date/salutation/body paragraphs.
+- Cover letters: validated/persisted contact details
+  (``user_details.json``) printed into the letterhead, extract CV text
+  (PyMuPDF), fetch a job posting (Workday CXS endpoint or plain HTML,
+  plus best-effort employer pages), call an OpenAI-compatible chat API
+  (``model: "auto"`` picks the best listed text model), normalise the
+  JSON reply, and fill the DOCX template by replacing its
+  date/salutation/body paragraphs.
 """
 
 import csv
@@ -68,8 +70,30 @@ COVER_TEMPLATE_FILE = ASSETS_DIR / "templatecoverletter.docx"
 TEMPLATE_DATE_MARKER = "[Date in"
 TEMPLATE_SALUTATION_MARKER = "[Company/Hirer Name]"
 TEMPLATE_BODY_MARKER = "[Body here]"
+# Contact-detail placeholders in the letterhead/signature, filled from the
+# "Your Details" fields on the cover-letter tab. The name marker occurs
+# twice (header and signature), so detail replacement replaces every
+# paragraph containing the marker.
+TEMPLATE_DETAIL_MARKERS = {
+    "name": "[Your Name]",
+    "email": "[your.email@example.com]",
+    "phone": "[Your Phone Number]",
+    "location": "[City, Country]",
+}
+# The template's clickable email link points at this placeholder mailbox;
+# it is rewritten to the entered address in word/_rels/document.xml.rels.
+TEMPLATE_EMAIL_HYPERLINK_PLACEHOLDER = "your.email@example.com"
 APP_ICON_PNG = ASSETS_DIR / "job_tracker_icon.png"
 AI_CONFIG_FILE = USER_DATA_DIR / "ai_settings.json"
+USER_DETAILS_FILE = USER_DATA_DIR / "user_details.json"
+DEFAULT_USER_DETAILS = {"name": "", "email": "", "phone": "", "location": ""}
+# (key, field label) for the "Your Details" form, in display order.
+USER_DETAIL_FIELDS = (
+    ("name", "Name"),
+    ("email", "Email"),
+    ("phone", "Phone"),
+    ("location", "City, Country"),
+)
 DEFAULT_AI_CONFIG = {
     "provider": "groq",
     "base_url": "https://api.groq.com/openai/v1",
@@ -327,6 +351,133 @@ def read_ai_config():
     merged = dict(DEFAULT_AI_CONFIG)
     merged.update(data)
     return merged
+
+
+def normalize_user_details(details):
+    """Return the four detail fields as single-line, trimmed strings."""
+    details = details or {}
+    return {
+        key: " ".join(str(details.get(key) or "").split())
+        for key, _label in USER_DETAIL_FIELDS
+    }
+
+
+def validate_user_details(details):
+    """Return a list of "<Label>: <problem>" strings; empty means valid.
+
+    Details are normalised (whitespace collapsed) before checking. The
+    rules guard the letterhead the values are printed into: no leftover
+    "[placeholder]" text, a plausible name/email/phone, and a location in
+    "City, Country" form.
+    """
+    values = normalize_user_details(details)
+    errors = []
+
+    def _check_common(label, value):
+        if any(ch in value for ch in "[]"):
+            errors.append(f"{label}: looks like a [placeholder] — enter your own details.")
+            return False
+        if any(ord(ch) < 32 for ch in value):
+            errors.append(f"{label}: must be a single line of text.")
+            return False
+        return True
+
+    name = values["name"]
+    if not name:
+        errors.append("Name: required.")
+    elif _check_common("Name", name):
+        if len(name) < 2 or len(name) > 80:
+            errors.append("Name: enter your full name (2–80 characters).")
+        elif any(ch.isdigit() for ch in name):
+            errors.append("Name: should not contain digits.")
+        elif not all(ch.isalpha() or ch in " -'." for ch in name):
+            errors.append("Name: use letters, spaces, hyphens, apostrophes or dots only.")
+        elif not any(ch.isalpha() for ch in name):
+            errors.append("Name: enter your full name.")
+
+    email = values["email"]
+    if not email:
+        errors.append("Email: required.")
+    elif _check_common("Email", email):
+        _local, _at, _domain = email.partition("@")
+        if (
+            len(email) > 254
+            or ".." in email
+            or not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email)
+        ):
+            errors.append("Email: enter a valid address like name@company.com.")
+        elif _domain.lower() in ("example.com", "example.org", "example.net"):
+            errors.append("Email: use your real email address, not an example one.")
+
+    phone = values["phone"]
+    if not phone:
+        errors.append("Phone: required.")
+    elif _check_common("Phone", phone):
+        digits = "".join(ch for ch in phone if ch.isdigit())
+        if not all(ch.isdigit() or ch in " +-()." for ch in phone) or phone.count("+") > 1 or (
+            "+" in phone and not phone.startswith("+")
+        ):
+            errors.append("Phone: use digits, spaces and + - ( ) . only, e.g. +31 6 1234 5678.")
+        elif not 7 <= len(digits) <= 15:
+            errors.append("Phone: enter 7–15 digits, including country code if you have one.")
+
+    location = values["location"]
+    if not location:
+        errors.append("City, Country: required.")
+    elif _check_common("City, Country", location):
+        city, comma, country = location.partition(",")
+        city, country = city.strip(), country.strip()
+        if (
+            not comma
+            or len(city) < 2
+            or len(country) < 2
+            or len(location) > 80
+            or "," in country
+            or not all(ch.isalpha() or ch in " -'." for ch in city)
+            or not all(ch.isalpha() or ch in " -'." for ch in country)
+        ):
+            errors.append("City, Country: enter both parts like “Enschede, Netherlands”.")
+
+    return errors
+
+
+def read_user_details():
+    """Load saved contact details, creating the file with defaults if needed."""
+    ensure_user_data_directory()
+    if not USER_DETAILS_FILE.exists():
+        USER_DETAILS_FILE.write_text(
+            json.dumps(DEFAULT_USER_DETAILS, indent=2) + "\n", encoding="utf-8"
+        )
+    try:
+        data = json.loads(_read_text(USER_DETAILS_FILE))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"user_details.json is not valid JSON:\n{exc}") from exc
+    if not isinstance(data, dict):
+        raise RuntimeError("user_details.json must contain a JSON object.")
+    merged = dict(DEFAULT_USER_DETAILS)
+    merged.update({k: v for k, v in data.items() if k in DEFAULT_USER_DETAILS})
+    return normalize_user_details(merged)
+
+
+def save_user_details(details):
+    """Validate and persist contact details atomically. Returns the saved dict."""
+    normalized = normalize_user_details(details)
+    errors = validate_user_details(normalized)
+    if errors:
+        raise RuntimeError("Please fix your details:\n" + "\n".join(errors))
+    ensure_user_data_directory()
+    fd, tmp = tempfile.mkstemp(prefix="user_details_", suffix=".tmp", dir=str(USER_DATA_DIR))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(normalized, indent=2) + "\n")
+        os.replace(tmp, USER_DETAILS_FILE)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    return normalized
 
 
 def find_cv_files():
@@ -923,24 +1074,50 @@ def _replace_docx_paragraph(xml, marker, paragraphs):
         raise RuntimeError(f"The cover-letter template is missing the marker: {marker}")
 
     original = paragraphs_found[0]
-    open_match = re.match(r"<w:p\b[^>]*>", original)
-    p_open = open_match.group(0) if open_match else "<w:p>"
-    ppr_match = re.search(r"<w:pPr>.*?</w:pPr>", original, re.DOTALL)
-    ppr = ppr_match.group(0) if ppr_match else ""
-    rpr_match = re.search(r"<w:rPr>.*?</w:rPr>", original, re.DOTALL)
-    rpr = rpr_match.group(0) if rpr_match else ""
-
-    replacements = []
-    for text in paragraphs:
-        escaped = html.escape(text, quote=False)
-        replacements.append(
-            f'{p_open}{ppr}<w:r>{rpr}<w:t xml:space="preserve">{escaped}</w:t></w:r></w:p>'
-        )
+    replacements = [_build_docx_paragraph(original, text) for text in paragraphs]
     return xml.replace(original, "".join(replacements), 1)
 
 
-def write_filled_docx(template_path, output_path, date_text, salutation, body):
-    """Fill only the date, salutation and body while preserving all other DOCX XML."""
+def _build_docx_paragraph(original_paragraph_xml, text):
+    """Rebuild a paragraph with one run of ``text``, cloning its formatting."""
+    open_match = re.match(r"<w:p\b[^>]*>", original_paragraph_xml)
+    p_open = open_match.group(0) if open_match else "<w:p>"
+    ppr_match = re.search(r"<w:pPr>.*?</w:pPr>", original_paragraph_xml, re.DOTALL)
+    ppr = ppr_match.group(0) if ppr_match else ""
+    rpr_match = re.search(r"<w:rPr>.*?</w:rPr>", original_paragraph_xml, re.DOTALL)
+    rpr = rpr_match.group(0) if rpr_match else ""
+    escaped = html.escape(text, quote=False)
+    return f'{p_open}{ppr}<w:r>{rpr}<w:t xml:space="preserve">{escaped}</w:t></w:r></w:p>'
+
+
+def _replace_docx_detail(xml, marker, value):
+    """Replace ``marker`` with ``value`` in every paragraph that contains it.
+
+    Unlike the date/salutation/body markers, surrounding text in the
+    paragraph is kept (only the placeholder substring is swapped), and a
+    missing marker is not an error: a template where the detail was
+    hard-coded simply keeps its own text.
+    """
+    para_pattern = re.compile(r"<w:p\b[^>]*>.*?</w:p>", re.DOTALL)
+
+    def _repl(match):
+        paragraph_xml = match.group(0)
+        visible = _docx_paragraph_text(paragraph_xml)
+        if marker not in visible:
+            return paragraph_xml
+        return _build_docx_paragraph(paragraph_xml, visible.replace(marker, value))
+
+    return para_pattern.sub(_repl, xml)
+
+
+def write_filled_docx(template_path, output_path, date_text, salutation, body, user_details=None):
+    """Fill date, salutation, body and any contact-detail placeholders.
+
+    ``user_details`` (keys from ``USER_DETAIL_FIELDS``) replaces the
+    ``TEMPLATE_DETAIL_MARKERS`` placeholders wherever they appear;
+    ``None``/empty values leave the template text untouched and all other
+    DOCX XML is preserved.
+    """
     with zipfile.ZipFile(template_path, "r") as source:
         xml = source.read("word/document.xml").decode("utf-8")
 
@@ -955,12 +1132,21 @@ def write_filled_docx(template_path, output_path, date_text, salutation, body):
             raise RuntimeError("The generated letter body is empty.")
         xml = _replace_docx_paragraph(xml, TEMPLATE_BODY_MARKER, body_paragraphs)
 
+        details = normalize_user_details(user_details) if user_details else {}
+        for key, marker in TEMPLATE_DETAIL_MARKERS.items():
+            if details.get(key):
+                xml = _replace_docx_detail(xml, marker, details[key])
+
         output_path.parent.mkdir(parents=True, exist_ok=True)
         with zipfile.ZipFile(output_path, "w") as target:
             for item in source.infolist():
                 data = source.read(item.filename)
                 if item.filename == "word/document.xml":
                     data = xml.encode("utf-8")
+                elif item.filename == "word/_rels/document.xml.rels" and details.get("email"):
+                    placeholder = f"mailto:{TEMPLATE_EMAIL_HYPERLINK_PLACEHOLDER}".encode()
+                    replacement = f"mailto:{html.escape(details['email'], quote=True)}".encode()
+                    data = data.replace(placeholder, replacement)
                 target.writestr(item, data)
 
 
@@ -970,12 +1156,16 @@ def safe_filename(name):
     return (cleaned or "Cover Letter")[:90]
 
 
-def generate_cover_letter_docx(url, progress=None):
+def generate_cover_letter_docx(url, user_details=None, progress=None):
     """Full cover-letter pipeline.
 
-    Returns ``(docx_path, result)`` where ``result`` is the normalised
-    AI reply (company/recipient/body/…) plus the model used. ``progress``,
-    if given, is called with a short status string per stage.
+    ``user_details`` are the "Your Details" contact fields printed into
+    the letterhead; when omitted they are loaded from
+    ``user_details.json``. Invalid details raise before any file or
+    network work. Returns ``(docx_path, result)`` where ``result`` is
+    the normalised AI reply (company/recipient/body/…) plus the model
+    used. ``progress``, if given, is called with a short status string
+    per stage.
     """
     def report(message):
         if progress:
@@ -986,6 +1176,15 @@ def generate_cover_letter_docx(url, progress=None):
         raise RuntimeError(f"Template not found:\n{COVER_TEMPLATE_FILE}")
     if not COVER_PROMPT_FILE.exists():
         raise RuntimeError(f"Prompt file not found:\n{COVER_PROMPT_FILE}")
+
+    details = normalize_user_details(
+        user_details if user_details is not None else read_user_details()
+    )
+    detail_errors = validate_user_details(details)
+    if detail_errors:
+        raise RuntimeError(
+            "Please fix your details on the Your Details card:\n" + "\n".join(detail_errors)
+        )
 
     cv_files = find_cv_files()
     if len(cv_files) != 1:
@@ -1023,6 +1222,7 @@ def generate_cover_letter_docx(url, progress=None):
             date_text,
             cover_salutation(result),
             result["body"],
+            user_details=details,
         )
         temp_docx.replace(docx_path)
     finally:
