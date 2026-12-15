@@ -5,7 +5,8 @@ UI for the pipeline in ``app_core.generate_cover_letter_docx``. Card 1
 (validated as you type, auto-saved to ``user_data/user_details.json``
 once valid) plus the CV import/check (exactly one PDF in
 ``user_data/userCV/``, re-checked every 2 s). The tab also checks that
-an AI API key is set, takes a job-posting URL, then runs generation on
+an AI API key is set (re-checkable any time via the refresh-icon button
+next to "Open AI settings"), takes a job-posting URL, then runs generation on
 a background thread — progress and result come back via a queue polled
 with ``after`` — and offers to open the generated DOCX or its folder
 in ``user_data/cover letters/``.
@@ -71,6 +72,8 @@ class CoverLetterTab(ttk.Frame):
         self._status_is_default = True
         self._details_save_job = None
         self._details_load_error = None
+        self._api_key_tooltip = None
+        self._api_key_tooltip_job = None
 
         # Contact details for the letterhead, loaded from
         # user_data/user_details.json; validation/saving lives in app_core.
@@ -234,6 +237,24 @@ class CoverLetterTab(ttk.Frame):
             style="Ghost.TButton",
             command=self._open_settings,
         ).pack(side="left", padx=(8, 0))
+        # Icon-only "Check API key" button: re-reads ai_settings.json so a key
+        # saved in the editor opened above takes effect without switching
+        # tabs or restarting. width=3 stops clam stretching the button to the
+        # symbol font's (huge) advance width for this glyph.
+        self.check_api_key_button = ttk.Button(
+            actions,
+            text="\u27f3",  # clockwise gapped circle arrow (refresh)
+            style="Icon.TButton",
+            width=3,
+            command=self._check_api_key,
+        )
+        self.check_api_key_button.pack(side="left", padx=(8, 0))
+        self.check_api_key_button.bind("<Enter>", self._schedule_api_key_tooltip)
+        self.check_api_key_button.bind("<Leave>", self._cancel_api_key_tooltip)
+        self.check_api_key_button.bind("<FocusIn>", self._schedule_api_key_tooltip)
+        self.check_api_key_button.bind("<FocusOut>", self._cancel_api_key_tooltip)
+        self.check_api_key_button.bind("<ButtonPress>", self._cancel_api_key_tooltip, add="+")
+        self.check_api_key_button.bind("<Destroy>", self._cancel_api_key_tooltip, add="+")
         self.ai_note_label = tk.Label(
             url_body,
             text="",
@@ -561,8 +582,78 @@ class CoverLetterTab(ttk.Frame):
                 self._ai_note = f"AI ready: {model}"
             self.ai_note_label.configure(text=self._ai_note, fg=SUCCESS)
         else:
-            self._ai_note = "Add your API key to ai_settings.json to enable generation."
+            self._ai_note = "Add your API key to ai_settings.json, then click \u27f3 to re-check."
             self.ai_note_label.configure(text=self._ai_note, fg=DANGER)
+
+    def _check_api_key(self):
+        """Re-read ai_settings.json and refresh the AI-ready hint and gating.
+
+        Bound to the refresh-icon button next to "Open AI settings", so a key
+        saved in that editor takes effect immediately instead of only on the
+        next tab switch/restart. A non-default status (e.g. a "Created: ..."
+        result) is left alone, except for the "Open ai_settings.json ..."
+        prompt left by _open_settings, which the re-check supersedes.
+        """
+        refresh_status = self._status_is_default or self.status_var.get().startswith(
+            "Open ai_settings.json"
+        )
+        self._check_ai_config()
+        self._update_generate_state()
+        if refresh_status and not self.busy:
+            self._default_status()
+
+    def _schedule_api_key_tooltip(self, event=None):
+        self._cancel_api_key_tooltip()
+        self._api_key_tooltip_job = self.after(500, self._show_api_key_tooltip)
+
+    def _cancel_api_key_tooltip(self, event=None):
+        if self._api_key_tooltip_job is not None:
+            try:
+                self.after_cancel(self._api_key_tooltip_job)
+            except tk.TclError:
+                pass
+            self._api_key_tooltip_job = None
+        self._hide_api_key_tooltip()
+
+    def _hide_api_key_tooltip(self):
+        tooltip, self._api_key_tooltip = self._api_key_tooltip, None
+        if tooltip is not None:
+            try:
+                if tooltip.winfo_exists():
+                    tooltip.destroy()
+            except tk.TclError:
+                pass
+
+    def _show_api_key_tooltip(self):
+        self._api_key_tooltip_job = None
+        if self._api_key_tooltip is not None:
+            return
+        try:
+            # To the right of the button, over the actions row's empty space,
+            # so the tooltip never covers the AI-ready hint directly below it.
+            x = (
+                self.check_api_key_button.winfo_rootx()
+                + self.check_api_key_button.winfo_width()
+                + 4
+            )
+            y = self.check_api_key_button.winfo_rooty()
+        except tk.TclError:
+            return
+        tooltip = tk.Toplevel(self)
+        tooltip.wm_overrideredirect(True)
+        tooltip.wm_geometry(f"+{x}+{y}")
+        tk.Label(
+            tooltip,
+            text="Check API key",
+            font=self._small_font,
+            bg=SURFACE_ALT,
+            fg=TEXT,
+            padx=6,
+            pady=3,
+            relief="solid",
+            bd=1,
+        ).pack()
+        self._api_key_tooltip = tooltip
 
     def _update_generate_state(self):
         if not hasattr(self, "generate_button"):
@@ -731,4 +822,7 @@ class CoverLetterTab(ttk.Frame):
             messagebox.showerror(APP_TITLE, f"Could not create AI settings:\n{exc}", parent=self)
             return
         self._open_path(AI_CONFIG_FILE)
-        self._set_status("Open ai_settings.json, add your API key, then click Generate.", MUTED)
+        self._set_status(
+            "Open ai_settings.json, add your API key, save, then click \u27f3 to re-check.",
+            MUTED,
+        )

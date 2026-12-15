@@ -140,6 +140,18 @@ class JobTrackerApp(ttk.Frame):
                   foreground=[("disabled", "#808080")],
                   relief=[("pressed", "sunken"), ("active", "raised")])
 
+        # Icon-only buttons (the cover-letter "check API key" refresh arrow).
+        # Tahoma has no refresh-arrow glyphs, so use Segoe UI Symbol (present
+        # on Windows; other platforms substitute a font that has the glyph).
+        # The smaller vertical padding compensates for the larger font so the
+        # button lines up with its Tahoma neighbours.
+        style.configure("Icon.TButton", padding=(6, 0), relief="raised", background=BG, foreground=TEXT,
+                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=("Segoe UI Symbol", 13))
+        style.map("Icon.TButton",
+                  background=[("active", BG), ("pressed", BG)],
+                  foreground=[("disabled", "#808080")],
+                  relief=[("pressed", "sunken"), ("active", "raised")])
+
         style.configure("Treeview",
                         background="#FFFFFF",
                         fieldbackground="#FFFFFF",
