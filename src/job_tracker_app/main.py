@@ -196,11 +196,12 @@ class JobTrackerApp(ttk.Frame):
                               ("disabled", SURFACE)],
                   foreground=[("disabled", "#A19F9D")])
 
-        # Icon-only buttons (the cover-letter "check API key" refresh arrow).
-        # Segoe UI has no refresh-arrow glyph, so use Segoe UI Symbol
-        # (present on Windows; other platforms substitute a font that has it).
-        # The smaller vertical padding compensates for the larger font so the
-        # button lines up with its neighbours.
+        # Icon-only buttons (the cover-letter "check API key" refresh
+        # symbol, U+1F504). Segoe UI/Symbol have no such emoji glyph, so
+        # Windows font fallback supplies it (Segoe UI Emoji); other
+        # platforms substitute a font that has it. The smaller vertical
+        # padding compensates for the larger font so the button lines up
+        # with its neighbours.
         style.configure("Icon.TButton", padding=(8, 2), relief="solid", background=SURFACE,
                         foreground=TEXT, borderwidth=1, bordercolor=BORDER_STRONG,
                         focuscolor=SURFACE, font=("Segoe UI Symbol", 12))

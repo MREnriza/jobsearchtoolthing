@@ -256,7 +256,7 @@ class CoverLetterTab(ttk.Frame):
         ).pack(side="left")
         self.paste_button = ttk.Button(
             desc_header,
-            text="\U0001F4CB Paste from clipboard",
+            text="\u29C9 Paste from clipboard",
             command=self._paste_from_clipboard,
         )
         self.paste_button.pack(side="right")
@@ -313,7 +313,7 @@ class CoverLetterTab(ttk.Frame):
         # symbol font's (huge) advance width for this glyph.
         self.check_api_key_button = ttk.Button(
             actions,
-            text="\u27f3",  # clockwise gapped circle arrow (refresh)
+            text="\U0001F504",  # clockwise circular arrows (refresh)
             style="Icon.TButton",
             width=3,
             command=self._check_api_key,
@@ -369,6 +369,22 @@ class CoverLetterTab(ttk.Frame):
             wraplength=760,
         )
         self.status_label.pack(fill="x")
+
+        # Yellow proofread disclaimer, shown only under the "Created: ..."
+        # success message (see _set_status/disclaimer). Pale-yellow fill
+        # with dark text keeps it clearly yellow but still readable.
+        self.disclaimer_label = tk.Label(
+            status_body,
+            text="\u26a0 Disclaimer: please proofread and edit the output and ensure information is correct before sending.",
+            font=self._label_font,
+            bg="#FFF2CC",
+            fg=TEXT,
+            anchor="w",
+            justify="left",
+            wraplength=760,
+            padx=10,
+            pady=6,
+        )
 
     def _on_inner_configure(self, event):
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
@@ -452,10 +468,22 @@ class CoverLetterTab(ttk.Frame):
         self._check_ai_config()
         self._update_generate_state()
 
-    def _set_status(self, text, color=MUTED, *, is_default=False):
+    def _set_status(self, text, color=MUTED, *, is_default=False, disclaimer=False):
         self.status_var.set(text)
         self.status_label.configure(fg=color)
         self._status_is_default = is_default
+        # The yellow proofread disclaimer belongs only under the
+        # "Created: ..." success message; every other status hides it.
+        self._set_disclaimer_visible(disclaimer)
+
+    def _set_disclaimer_visible(self, visible):
+        if not hasattr(self, "disclaimer_label"):
+            return
+        if visible:
+            if not self.disclaimer_label.winfo_manager():
+                self.disclaimer_label.pack(fill="x", pady=(8, 0))
+        elif self.disclaimer_label.winfo_manager():
+            self.disclaimer_label.pack_forget()
 
     def _default_status(self):
         if self.busy:
@@ -712,7 +740,7 @@ class CoverLetterTab(ttk.Frame):
                 self._ai_note = f"AI ready: {model}"
             self.ai_note_label.configure(text=self._ai_note, fg=SUCCESS)
         else:
-            self._ai_note = "Add your API key to ai_settings.json, then click \u27f3 to re-check."
+            self._ai_note = "Add your API key to ai_settings.json, then click \U0001F504 to re-check."
             self.ai_note_label.configure(text=self._ai_note, fg=DANGER)
 
     def _check_api_key(self):
@@ -983,7 +1011,7 @@ class CoverLetterTab(ttk.Frame):
                     )
                     if model_note:
                         status += f"\n{model_note}"
-                    self._set_status(status, SUCCESS)
+                    self._set_status(status, SUCCESS, disclaimer=True)
         except queue.Empty:
             pass
 
@@ -1024,6 +1052,6 @@ class CoverLetterTab(ttk.Frame):
             return
         self._open_path(AI_CONFIG_FILE)
         self._set_status(
-            "Open ai_settings.json, add your API key, save, then click \u27f3 to re-check.",
+            "Open ai_settings.json, add your API key, save, then click \U0001F504 to re-check.",
             MUTED,
         )
