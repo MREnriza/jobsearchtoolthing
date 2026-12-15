@@ -9,7 +9,6 @@ Also defines the reusable ``AutocompleteEntry`` widget and the
 ``ImportDialog``.
 """
 import shutil
-import sys
 import tkinter as tk
 import tkinter.font as tkfont
 from collections import Counter
@@ -17,8 +16,12 @@ from datetime import datetime
 from tkinter import filedialog, messagebox, ttk
 
 from .app_core import (
+    ACCENT,
+    ACCENT_SOFT,
     APP_TITLE,
+    BG,
     BORDER,
+    BORDER_STRONG,
     COLUMNS,
     COUNTRIES,
     COUNTRY_ALIASES,
@@ -27,8 +30,14 @@ from .app_core import (
     DATA_FILE,
     DATE_FORMAT,
     DEFAULT_STATUSES,
+    FONT_FAMILY,
+    FONT_MONO,
+    FONT_SEMIBOLD,
     MUTED,
+    SUCCESS,
     SURFACE,
+    SURFACE_HOVER,
+    TEXT,
     fold,
     fold_loose,
     now_str,
@@ -38,15 +47,21 @@ from .app_core import (
     write_applications,
 )
 
-# Row colours per application status (classic pastel palette, black text).
+# Row colours per application status: Fluent-style subtle tints (pale tint
+# background with a dark, readable tinted foreground) rather than the old
+# saturated pastel fills. Maps status -> (background, foreground).
 STATUS_COLORS = {
-    "Applied": "#FFF2CC",
-    "Interviewing": "#DDEBF7",
-    "Offer": "#FFE699",
-    "Accepted": "#A9D08E",
-    "Rejected": "#FFC7CE",
-    "Withdrawn": "#D9D9D9",
+    "Applied": ("#EAF1FB", "#14406B"),
+    "Interviewing": ("#EFE9F8", "#432B7A"),
+    "Offer": ("#FFF4E0", "#7A4A00"),
+    "Accepted": ("#E6F4EA", "#0B4D1A"),
+    "Rejected": ("#FDECEA", "#8B1A1A"),
+    "Withdrawn": ("#EDEBE9", "#616161"),
 }
+
+# Built-in country suggestions keyed by loose-folded name. Precomputed once
+# so _suggest() doesn't re-fold the whole country list on every keystroke.
+_COUNTRY_SUGGESTION_BASE = {fold_loose(name): (name, 0) for name in COUNTRIES}
 
 
 def _status_tag_name(status):
@@ -193,8 +208,10 @@ class AutocompleteEntry(ttk.Entry):
         if self._popup is None:
             self._popup = tk.Listbox(
                 top, activestyle="none", exportselection=False, takefocus=0,
-                relief="sunken", borderwidth=2, highlightthickness=0,
-                selectbackground="#000080", selectforeground="#ffffff",
+                relief="flat", borderwidth=0, highlightthickness=1,
+                highlightbackground=BORDER_STRONG, highlightcolor=BORDER_STRONG,
+                background=SURFACE, foreground=TEXT, font=(FONT_FAMILY, 9),
+                selectbackground=ACCENT_SOFT, selectforeground=TEXT,
             )
             self._popup.bind("<Button-1>", self._on_click)
             self._popup.bind("<Motion>", self._on_motion)
@@ -226,28 +243,30 @@ class ImportDialog(tk.Toplevel):
     def __init__(self, parent):
         super().__init__(parent)
         self.title("Import from CSV")
+        self.configure(bg=BG)
         self.transient(parent)
         self.resizable(False, False)
         self.result = None  # (path, mode) when the user chooses a file
         self.mode = tk.StringVar(value="append")
 
-        body = ttk.Frame(self, padding=14)
+        body = ttk.Frame(self, padding=(20, 16))
         body.pack(fill="both", expand=True)
 
-        bold = tkfont.nametofont("TkDefaultFont").copy()
-        bold.configure(weight="bold")
+        bold = tkfont.Font(family=FONT_SEMIBOLD, size=9)
         self._bold = bold  # keep a reference
-        mono = tkfont.nametofont("TkFixedFont")
 
         ttk.Label(body, text="How to import a CSV file", font=bold).pack(anchor="w")
 
         text = tk.Text(
-            body, width=82, height=24, wrap="word", relief="solid",
-            borderwidth=1, padx=10, pady=8, cursor="arrow",
+            body, width=82, height=24, wrap="word", relief="flat",
+            borderwidth=0, highlightthickness=1, highlightbackground=BORDER_STRONG,
+            highlightcolor=ACCENT, padx=12, pady=10, cursor="arrow",
+            background=SURFACE, foreground=TEXT, font=(FONT_FAMILY, 9),
+            insertbackground=TEXT,
         )
         text.pack(fill="both", expand=True, pady=(8, 10))
         text.tag_configure("b", font=bold)
-        text.tag_configure("code", font=mono, background="#ffffff", foreground="#222222")
+        text.tag_configure("code", font=(FONT_MONO, 9), background=SURFACE_HOVER, foreground=TEXT)
 
         def add(s, *tags):
             text.insert("end", s, tags)
@@ -278,7 +297,7 @@ class ImportDialog(tk.Toplevel):
         add("•  Tip: use “Save sample template…” below to get a ready-made file to fill in.\n")
         text.configure(state="disabled")
 
-        ttk.Label(body, text="What should happen to your current applications?", font=bold).pack(anchor="w")
+        ttk.Label(body, text="What should happen to your current applications?", font=bold).pack(anchor="w", pady=(4, 0))
         ttk.Radiobutton(
             body, text="Add the imported rows to my existing applications",
             variable=self.mode, value="append",
@@ -290,8 +309,8 @@ class ImportDialog(tk.Toplevel):
 
         buttons = ttk.Frame(body)
         buttons.pack(fill="x", pady=(14, 0))
-        ttk.Button(buttons, text="Save sample template…", command=self._save_template).pack(side="left")
-        choose = ttk.Button(buttons, text="Choose CSV file…", command=self._choose)
+        ttk.Button(buttons, text="Save sample template…", command=self._save_template, style="Ghost.TButton").pack(side="left")
+        choose = ttk.Button(buttons, text="Choose CSV file…", command=self._choose, style="Accent.TButton")
         choose.pack(side="right")
         ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(0, 8))
 
@@ -341,7 +360,7 @@ class ImportDialog(tk.Toplevel):
 
 class JobTrackerTab(ttk.Frame):
     def __init__(self, parent, root):
-        super().__init__(parent, padding=12)
+        super().__init__(parent, padding=(20, 16))
         self.root = root
         self.records = []          # list of dicts: _id, role, company, country, status, date
         self._next_id = 1
@@ -395,16 +414,42 @@ class JobTrackerTab(ttk.Frame):
             return False
 
     # ------------------------------------------------------------------ UI
+    def _card(self, parent, title):
+        """A Fluent card: white layer, hairline stroke, semibold heading.
+
+        Returns the body frame below the heading for the caller to fill.
+        """
+        card = tk.Frame(
+            parent, bg=SURFACE, relief="flat", bd=0,
+            highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER,
+            padx=16, pady=14,
+        )
+        card.pack(fill="x", pady=(0, 12))
+        tk.Label(
+            card, text=title, bg=SURFACE, fg=TEXT,
+            font=(FONT_SEMIBOLD, 11),
+        ).pack(anchor="w")
+        body = tk.Frame(card, bg=SURFACE)
+        body.pack(fill="x", pady=(10, 0))
+        return body
+
+    def _field_label(self, parent, text, **grid_kw):
+        tk.Label(
+            parent, text=text, bg=SURFACE, fg=TEXT,
+            font=(FONT_SEMIBOLD, 9),
+        ).grid(**grid_kw)
+
+    def _hint_label(self, parent, text, **grid_kw):
+        tk.Label(
+            parent, text=text, bg=SURFACE, fg=MUTED, justify="left", anchor="w",
+            font=(FONT_FAMILY, 8),
+        ).grid(**grid_kw)
+
     def _build_ui(self):
-        style = ttk.Style()
-        if sys.platform.startswith("linux") and "clam" in style.theme_names():
-            style.theme_use("clam")
-        style.configure("Treeview", rowheight=22)
-        self.hint_color = MUTED
+        self._hint_font = tkfont.Font(family=FONT_FAMILY, size=8)  # kept for the table hint below
 
         # ---- Add panel
-        add = ttk.LabelFrame(self, text="Add a new application", padding=14)
-        add.pack(fill="x", pady=(0, 10))
+        add = self._card(self, "Add a new application")
         add.columnconfigure(0, weight=1)
         add.columnconfigure(1, weight=1)
         add.columnconfigure(2, weight=1)
@@ -412,30 +457,30 @@ class JobTrackerTab(ttk.Frame):
         self.role_var = tk.StringVar()
         self.company_var = tk.StringVar()
         self.country_var = tk.StringVar()
-        ttk.Label(add, text="Job Role").grid(row=0, column=0, sticky="w")
-        ttk.Label(add, text="Company").grid(row=0, column=1, sticky="w", padx=(10, 0))
-        ttk.Label(add, text="Country").grid(row=0, column=2, sticky="w", padx=(10, 0))
+        self._field_label(add, "Job Role", row=0, column=0, sticky="w")
+        self._field_label(add, "Company", row=0, column=1, sticky="w", padx=(12, 0))
+        self._field_label(add, "Country", row=0, column=2, sticky="w", padx=(12, 0))
         self.role_entry = ttk.Entry(add, textvariable=self.role_var)
-        self.role_entry.grid(row=1, column=0, sticky="ew")
+        self.role_entry.grid(row=1, column=0, sticky="ew", pady=(4, 0))
         self.company_entry = AutocompleteEntry(
             add, lambda t: self._suggest("company", t), textvariable=self.company_var)
-        self.company_entry.grid(row=1, column=1, sticky="ew", padx=(10, 0))
+        self.company_entry.grid(row=1, column=1, sticky="ew", padx=(12, 0), pady=(4, 0))
         self.country_entry = AutocompleteEntry(
             add, lambda t: self._suggest("country", t), textvariable=self.country_var)
-        self.country_entry.grid(row=1, column=2, sticky="ew", padx=(10, 0))
-        ttk.Button(add, text="Submit", command=self.submit, style="Accent.TButton").grid(row=1, column=3, padx=(10, 0))
-        ttk.Label(
-            add, foreground=self.hint_color,
+        self.country_entry.grid(row=1, column=2, sticky="ew", padx=(12, 0), pady=(4, 0))
+        ttk.Button(add, text="Submit", command=self.submit, style="Accent.TButton").grid(row=1, column=3, padx=(12, 0), pady=(4, 0))
+        self._hint_label(
+            add,
             text="The status is set to “Applied” and the current date and time are recorded automatically. "
                  "Company and Country suggest earlier entries as you type; capitals do not matter.",
-        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+            row=2, column=0, columnspan=4, sticky="w", pady=(8, 0),
+        )
         self.role_entry.bind("<Return>", lambda e: self.submit())
         self.company_entry.bind("<Return>", lambda e: self.submit(), add="+")
         self.country_entry.bind("<Return>", lambda e: self.submit(), add="+")
 
         # ---- Search & filter panel
-        flt = ttk.LabelFrame(self, text="Search & filter", padding=14)
-        flt.pack(fill="x")
+        flt = self._card(self, "Search & filter")
         self.search_var = tk.StringVar()
         self.f_role = tk.StringVar()
         self.f_company = tk.StringVar()
@@ -448,54 +493,59 @@ class JobTrackerTab(ttk.Frame):
 
         labels = ("Search all columns", "Job Role", "Company", "Country", "Status", "Date Applied")
         for col, label in enumerate(labels):
-            ttk.Label(flt, text=label).grid(row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0))
+            self._field_label(flt, label, row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0))
             flt.columnconfigure(col, weight=1)
         self.search_entry = ttk.Entry(flt, textvariable=self.search_var)
-        self.search_entry.grid(row=1, column=0, sticky="ew")
-        ttk.Entry(flt, textvariable=self.f_role).grid(row=1, column=1, sticky="ew", padx=(8, 0))
-        ttk.Entry(flt, textvariable=self.f_company).grid(row=1, column=2, sticky="ew", padx=(8, 0))
-        ttk.Entry(flt, textvariable=self.f_country).grid(row=1, column=3, sticky="ew", padx=(8, 0))
+        self.search_entry.grid(row=1, column=0, sticky="ew", pady=(4, 0))
+        ttk.Entry(flt, textvariable=self.f_role).grid(row=1, column=1, sticky="ew", padx=(8, 0), pady=(4, 0))
+        ttk.Entry(flt, textvariable=self.f_company).grid(row=1, column=2, sticky="ew", padx=(8, 0), pady=(4, 0))
+        ttk.Entry(flt, textvariable=self.f_country).grid(row=1, column=3, sticky="ew", padx=(8, 0), pady=(4, 0))
         self.status_filter = ttk.Combobox(flt, textvariable=self.f_status, state="readonly", values=["All"])
-        self.status_filter.grid(row=1, column=4, sticky="ew", padx=(8, 0))
-        ttk.Entry(flt, textvariable=self.f_date).grid(row=1, column=5, sticky="ew", padx=(8, 0))
-        ttk.Button(flt, text="Clear filters", command=self.reset_filters, style="Ghost.TButton").grid(row=1, column=6, padx=(10, 0))
+        self.status_filter.grid(row=1, column=4, sticky="ew", padx=(8, 0), pady=(4, 0))
+        ttk.Entry(flt, textvariable=self.f_date).grid(row=1, column=5, sticky="ew", padx=(8, 0), pady=(4, 0))
+        ttk.Button(flt, text="Clear filters", command=self.reset_filters, style="Ghost.TButton").grid(row=1, column=6, padx=(10, 0), pady=(4, 0))
         example = datetime.now().strftime("%Y-%m")
-        ttk.Label(
-            flt, foreground=self.hint_color,
+        self._hint_label(
+            flt,
             text=f"Filters match any part of the value and ignore capitals. "
                  f"For dates, try a year, a month such as {example}, or a full day.",
-        ).grid(row=2, column=0, columnspan=7, sticky="w", pady=(6, 0))
+            row=2, column=0, columnspan=7, sticky="w", pady=(8, 0),
+        )
 
         # ---- Bottom bar (packed before the table so it never gets squeezed out)
         bottom = ttk.Frame(self)
-        bottom.pack(side="bottom", fill="x", pady=(10, 0))
+        bottom.pack(side="bottom", fill="x", pady=(12, 0))
         ttk.Button(bottom, text="Delete selected", command=self.delete_selected, style="Ghost.TButton").pack(side="left")
         ttk.Button(bottom, text="Import CSV…", command=self.import_csv).pack(side="left", padx=(8, 0))
         self.count_var = tk.StringVar()
-        ttk.Label(bottom, textvariable=self.count_var).pack(side="left", padx=(16, 0))
+        ttk.Label(bottom, textvariable=self.count_var, style="Muted.TLabel").pack(side="left", padx=(16, 0))
         self.info_var = tk.StringVar()
-        ttk.Label(bottom, textvariable=self.info_var, foreground="#008000").pack(side="left", padx=(12, 0))
-        ttk.Label(bottom, text=f"Data file: {DATA_FILE}", foreground=self.hint_color).pack(side="right")
+        ttk.Label(bottom, textvariable=self.info_var, foreground=SUCCESS).pack(side="left", padx=(12, 0))
+        ttk.Label(bottom, text=f"Data file: {DATA_FILE}", style="Muted.TLabel").pack(side="right")
 
         # ---- Table
-        ttk.Label(
-            self, foreground=self.hint_color,
+        tk.Label(
+            self, bg=BG, fg=MUTED, font=self._hint_font, justify="left", anchor="w",
             text="Double-click any cell to edit it (Enter saves, Esc cancels). "
                  "Click a column header to sort.",
-        ).pack(anchor="w", pady=(10, 2))
+        ).pack(anchor="w", pady=(12, 6))
 
-        # Status colour legend
-        legend = tk.Frame(self, bg="#C0C0C0")
-        legend.pack(anchor="w", pady=(0, 4))
-        tk.Label(legend, text="Status:", bg="#C0C0C0", fg="#000000").pack(side="left", padx=(0, 6))
-        for name, color in STATUS_COLORS.items():
+        # Status colour legend: small tint chips matching the row colours.
+        legend = tk.Frame(self, bg=BG)
+        legend.pack(anchor="w", pady=(0, 8))
+        tk.Label(legend, text="Status:", bg=BG, fg=MUTED, font=(FONT_FAMILY, 9)).pack(side="left", padx=(0, 8))
+        for name, (bg_color, fg_color) in STATUS_COLORS.items():
             tk.Label(
-                legend, text=name, bg=color, fg="#000000",
-                relief="sunken", bd=1, padx=6, pady=1,
-            ).pack(side="left", padx=(0, 4))
+                legend, text=name, bg=bg_color, fg=fg_color,
+                relief="flat", bd=0, padx=8, pady=2,
+                font=(FONT_SEMIBOLD, 8),
+            ).pack(side="left", padx=(0, 6))
 
-        frame = tk.Frame(self, bg=SURFACE, relief="sunken", bd=2)
-        frame.pack(fill="both", expand=True, pady=(4, 0))
+        frame = tk.Frame(
+            self, bg=SURFACE, relief="flat", bd=0,
+            highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER,
+        )
+        frame.pack(fill="both", expand=True)
         frame.rowconfigure(0, weight=1)
         frame.columnconfigure(0, weight=1)
 
@@ -505,20 +555,21 @@ class JobTrackerTab(ttk.Frame):
         vsb = ttk.Scrollbar(frame, orient="vertical", command=self._yview)
         hsb = ttk.Scrollbar(frame, orient="horizontal", command=self._xview)
         self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
-        self.tree.grid(row=0, column=0, sticky="nsew", padx=(1, 0), pady=1)
+        self.tree.grid(row=0, column=0, sticky="nsew")
         vsb.grid(row=0, column=1, sticky="ns")
         hsb.grid(row=1, column=0, sticky="ew")
 
         for key, header, width in COLUMNS:
             self.tree.column(key, width=width, minwidth=90, stretch=key in ("role", "company"))
         self._update_headings()
-        self.tree.tag_configure("odd", background="#F2F2F2")
-        for name, color in STATUS_COLORS.items():
+        self.tree.tag_configure("odd", background="#FAFAFA")
+        for name, (bg_color, fg_color) in STATUS_COLORS.items():
             tag = "status_" + name.lower()
             if name == "Withdrawn":
-                self.tree.tag_configure(tag, background=color, font=("Tahoma", 9, "italic"))
+                self.tree.tag_configure(tag, background=bg_color, foreground=fg_color,
+                                        font=(FONT_FAMILY, 9, "italic"))
             else:
-                self.tree.tag_configure(tag, background=color)
+                self.tree.tag_configure(tag, background=bg_color, foreground=fg_color)
 
         self.tree.bind("<Double-1>", self._on_double_click)
         self.tree.bind("<Delete>", self.delete_selected)
@@ -532,7 +583,8 @@ class JobTrackerTab(ttk.Frame):
             arrow = ""
             if key == self.sort_key:
                 arrow = " ▼" if self.sort_desc else " ▲"
-            self.tree.heading(key, text=header + arrow, command=lambda k=key: self.sort_by(k))
+            self.tree.heading(key, text=header + arrow, anchor="w",
+                              command=lambda k=key: self.sort_by(k))
 
     def _yview(self, *args):
         self._commit_editor()
@@ -649,7 +701,7 @@ class JobTrackerTab(ttk.Frame):
         """Suggestions for the Company / Country boxes."""
         if key == "company":
             return rank_matches(text, self._usage("company").values())
-        items = {fold_loose(name): (name, 0) for name in COUNTRIES}   # predefined list...
+        items = dict(_COUNTRY_SUGGESTION_BASE)   # predefined list...
         for _, (name, uses) in self._usage("country").items():       # ...plus earlier entries
             loose = fold_loose(name)
             known = items.get(loose)
@@ -666,12 +718,13 @@ class JobTrackerTab(ttk.Frame):
         if not text:
             return text
         if key == "country":
-            if fold_loose(text) in COUNTRY_BY_LOOSE:
-                return COUNTRY_BY_LOOSE[fold_loose(text)]
+            loose = fold_loose(text)
+            if loose in COUNTRY_BY_LOOSE:
+                return COUNTRY_BY_LOOSE[loose]
             known = self._usage("country", exclude_id).get(fold(text))
             if known:
                 return known[0]
-            return COUNTRY_ALIASES.get(fold_loose(text), text)
+            return COUNTRY_ALIASES.get(loose, text)
         if key == "company":
             known = self._usage("company", exclude_id).get(fold(text))
             if known:

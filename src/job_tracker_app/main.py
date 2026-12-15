@@ -1,7 +1,9 @@
 """App shell: window, top navigation, tab switching, and the ttk style.
 
 Builds the three tabs (``JobTrackerTab``, ``CompaniesTab``,
-``CoverLetterTab``) and shows one at a time via ``show_tab``. ``main()``
+``CoverLetterTab``) and shows one at a time via ``show_tab`` (which also
+binds/unbinds the Companies and Cover Letter tabs' global mouse-wheel
+scrolling as they are shown/hidden). ``main()``
 creates the window, sets DPI awareness/icon, makes sure ``user_data/``
 exists, and turns an unreadable applications CSV into a startup error
 dialog instead of a traceback.
@@ -14,15 +16,22 @@ from tkinter import messagebox, ttk
 from .app_core import (
     ACCENT,
     ACCENT_HOVER,
+    ACCENT_PRESSED,
     ACCENT_SOFT,
     APP_ICON_PNG,
     APP_TITLE,
     BG,
     BORDER,
+    BORDER_STRONG,
     CsvFormatError,
     DATA_FILE,
+    FONT_FAMILY,
+    FONT_SEMIBOLD,
     MUTED,
     SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
+    SURFACE_PRESSED,
     TEXT,
     ensure_user_data_directory,
 )
@@ -55,24 +64,35 @@ class JobTrackerApp(ttk.Frame):
     def _build_nav(self):
         self._setup_style()
         self._nav_buttons = {}
+        self._nav_font = tkfont.Font(family=FONT_FAMILY, size=9)
+        self._nav_font_active = tkfont.Font(family=FONT_SEMIBOLD, size=9)
 
-        nav = tk.Frame(self, bg=SURFACE, padx=8, pady=6)
+        # Fluent app header: white layer on the grey canvas, hairline divider.
+        nav = tk.Frame(self, bg=SURFACE, padx=16, pady=10)
         nav.pack(fill="x")
 
-        title_font = tkfont.nametofont("TkDefaultFont").copy()
-        title_font.configure(size=11, weight="bold")
-        subtitle_font = tkfont.nametofont("TkDefaultFont").copy()
-        subtitle_font.configure(size=8)
+        # Brand mark: a solid accent tile with the app initials.
+        mark = tk.Frame(nav, bg=ACCENT, width=32, height=32)
+        mark.pack(side="left")
+        mark.pack_propagate(False)
+        tk.Label(
+            mark, text="JT", bg=ACCENT, fg="#FFFFFF",
+            font=(FONT_SEMIBOLD, 11),
+        ).place(relx=0.5, rely=0.5, anchor="center")
+
         left = tk.Frame(nav, bg=SURFACE)
-        left.pack(side="left")
-        tk.Label(left, text="Job Tracker", font=title_font, bg=SURFACE, fg=TEXT).pack(anchor="w")
-        tk.Label(left, text="Track applications and explore companies", font=subtitle_font, bg=SURFACE, fg=MUTED).pack(anchor="w")
+        left.pack(side="left", padx=(12, 0))
+        tk.Label(
+            left, text="Job Tracker", bg=SURFACE, fg=TEXT,
+            font=(FONT_SEMIBOLD, 13),
+        ).pack(anchor="w")
+        tk.Label(
+            left, text="Track applications and explore companies", bg=SURFACE, fg=MUTED,
+            font=(FONT_FAMILY, 8),
+        ).pack(anchor="w")
 
-        right = tk.Frame(nav, bg=SURFACE)
-        right.pack(side="right")
-
-        tabs = tk.Frame(right, bg=SURFACE)
-        tabs.pack(side="right", pady=(4, 0))
+        tabs = tk.Frame(nav, bg=SURFACE)
+        tabs.pack(side="right")
 
         self.nav_jobs = self._make_nav_button(tabs, "Job Tracking", lambda: self.show_tab("jobs"))
         self.nav_jobs.pack(side="left")
@@ -86,12 +106,16 @@ class JobTrackerApp(ttk.Frame):
         self._nav_buttons["companies"] = self.nav_companies
         self._nav_buttons["cover_letters"] = self.nav_cover_letters
 
-        sep = tk.Frame(self, bg=BORDER, height=2)
-        sep.pack(fill="x")
+        # Hairline divider between the header layer and the canvas.
+        tk.Frame(self, bg=BORDER, height=1).pack(fill="x")
 
     def _setup_style(self):
-        # Apply a Windows 98 classic style once: silver face, white sunken
-        # fields, raised buttons, navy selection.
+        # Apply the Fluent look once: Segoe UI on a light-grey canvas, white
+        # cards with hairline strokes, flat controls with 1px borders, and
+        # the Fluent communication-blue accent. The clam theme is kept only
+        # as the rendering engine; every visible token is overridden here.
+        # (Tk/ttk has no rounded corners, blur or shadows, so Fluent's
+        # elevation is suggested with layered fills and 1px strokes instead.)
         if getattr(self.root, "_jt_styled", False):
             return
         self.root._jt_styled = True
@@ -102,105 +126,146 @@ class JobTrackerApp(ttk.Frame):
             style.theme_use("clam")
 
         default = tkfont.nametofont("TkDefaultFont")
-        default.configure(family="Tahoma", size=9)
+        default.configure(family=FONT_FAMILY, size=9)
 
-        style.configure(".", background=BG, foreground=TEXT, fieldbackground="#FFFFFF", bordercolor=BORDER)
+        # Dropdown lists (combobox popups) follow the same tokens.
+        self.root.option_add("*Listbox.background", SURFACE)
+        self.root.option_add("*Listbox.foreground", TEXT)
+        self.root.option_add("*Listbox.selectBackground", ACCENT_SOFT)
+        self.root.option_add("*Listbox.selectForeground", TEXT)
+        self.root.option_add("*Listbox.highlightThickness", 1)
+        self.root.option_add("*Listbox.font", (FONT_FAMILY, 9))
+
+        style.configure(".", background=BG, foreground=TEXT, fieldbackground=SURFACE, bordercolor=BORDER,
+                        font=(FONT_FAMILY, 9))
         style.configure("TFrame", background=BG)
         style.configure("TLabel", background=BG, foreground=TEXT)
         style.configure("Muted.TLabel", background=BG, foreground=MUTED)
-        style.configure("Card.TFrame", background=BG)
-        style.configure("Card.TLabel", background=BG, foreground=TEXT)
+        style.configure("Card.TFrame", background=SURFACE)
+        style.configure("Card.TLabel", background=SURFACE, foreground=TEXT)
 
-        style.configure("TLabelframe", background=BG, bordercolor=BORDER, relief="groove", borderwidth=2)
-        style.configure("TLabelframe.Label", background=BG, foreground=TEXT, font=("Tahoma", 9, "bold"))
+        # Any remaining group boxes read as flat white cards, not grooves.
+        style.configure("TLabelframe", background=SURFACE, bordercolor=BORDER, relief="solid", borderwidth=1)
+        style.configure("TLabelframe.Label", background=SURFACE, foreground=TEXT,
+                        font=(FONT_SEMIBOLD, 9))
 
-        style.configure("TEntry", padding=(4, 3), relief="sunken", borderwidth=2, fieldbackground="#FFFFFF")
-        style.configure("TCombobox", padding=(4, 3), relief="sunken", borderwidth=2, fieldbackground="#FFFFFF")
+        # Text inputs: white field, hairline accessible stroke; clam draws
+        # the accent focus ring on its own. (Comboboxes need an explicit
+        # white `background` or clam paints the field a beige-grey.)
+        style.configure("TEntry", padding=(8, 5), relief="flat", borderwidth=1,
+                        fieldbackground=SURFACE, bordercolor=BORDER_STRONG,
+                        font=(FONT_FAMILY, 9))
+        style.configure("TCombobox", padding=(8, 5), relief="solid", borderwidth=1,
+                        fieldbackground=SURFACE, background=SURFACE,
+                        bordercolor=BORDER_STRONG, arrowcolor=TEXT,
+                        font=(FONT_FAMILY, 9))
+        style.map("TCombobox",
+                  fieldbackground=[("readonly", SURFACE), ("disabled", SURFACE_HOVER)],
+                  background=[("readonly", SURFACE), ("active", SURFACE_HOVER)],
+                  bordercolor=[("active", BORDER_STRONG), ("focus", ACCENT)])
 
-        button_font = ("Tahoma", 9)
-        style.configure("TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
-                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=button_font)
+        # Secondary button: white fill, 1px stroke, subtle hover/pressed fills.
+        # (clam only draws the stroke reliably with relief="solid".)
+        style.configure("TButton", padding=(14, 6), relief="solid", background=SURFACE,
+                        foreground=TEXT, borderwidth=1, bordercolor=BORDER_STRONG,
+                        focuscolor=SURFACE, font=(FONT_FAMILY, 9))
         style.map("TButton",
-                  background=[("active", BG), ("pressed", BG)],
-                  foreground=[("disabled", "#808080")],
-                  relief=[("pressed", "sunken"), ("active", "raised")])
+                  background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
+                              ("disabled", SURFACE_HOVER)],
+                  foreground=[("disabled", "#A19F9D")],
+                  bordercolor=[("active", BORDER_STRONG), ("pressed", BORDER_STRONG)])
 
-        style.configure("Accent.TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
-                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=("Tahoma", 9, "bold"))
+        # Primary (accent) button: solid brand fill, white semibold label.
+        style.configure("Accent.TButton", padding=(14, 6), relief="solid", background=ACCENT,
+                        foreground="#FFFFFF", borderwidth=1, bordercolor=ACCENT,
+                        focuscolor=ACCENT, font=(FONT_SEMIBOLD, 9))
         style.map("Accent.TButton",
-                  background=[("active", BG), ("pressed", BG)],
-                  foreground=[("disabled", "#808080")],
-                  relief=[("pressed", "sunken"), ("active", "raised")])
+                  background=[("pressed", ACCENT_PRESSED), ("active", ACCENT_HOVER),
+                              ("disabled", SURFACE_PRESSED)],
+                  foreground=[("disabled", "#A19F9D")],
+                  bordercolor=[("active", ACCENT_HOVER), ("pressed", ACCENT_PRESSED),
+                               ("disabled", SURFACE_PRESSED)])
 
-        # Ghost buttons look exactly like normal buttons in the classic style.
-        style.configure("Ghost.TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
-                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=button_font)
+        # Subtle ("ghost") button: no stroke; the hover/pressed fill appears
+        # on interaction. Used for lower-emphasis actions.
+        style.configure("Ghost.TButton", padding=(14, 6), relief="flat", background=SURFACE,
+                        foreground=TEXT, borderwidth=0, focuscolor=SURFACE,
+                        font=(FONT_FAMILY, 9))
         style.map("Ghost.TButton",
-                  background=[("active", BG), ("pressed", BG)],
-                  foreground=[("disabled", "#808080")],
-                  relief=[("pressed", "sunken"), ("active", "raised")])
+                  background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
+                              ("disabled", SURFACE)],
+                  foreground=[("disabled", "#A19F9D")])
 
         # Icon-only buttons (the cover-letter "check API key" refresh arrow).
-        # Tahoma has no refresh-arrow glyphs, so use Segoe UI Symbol (present
-        # on Windows; other platforms substitute a font that has the glyph).
+        # Segoe UI has no refresh-arrow glyph, so use Segoe UI Symbol
+        # (present on Windows; other platforms substitute a font that has it).
         # The smaller vertical padding compensates for the larger font so the
-        # button lines up with its Tahoma neighbours.
-        style.configure("Icon.TButton", padding=(6, 0), relief="raised", background=BG, foreground=TEXT,
-                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=("Segoe UI Symbol", 13))
+        # button lines up with its neighbours.
+        style.configure("Icon.TButton", padding=(8, 2), relief="solid", background=SURFACE,
+                        foreground=TEXT, borderwidth=1, bordercolor=BORDER_STRONG,
+                        focuscolor=SURFACE, font=("Segoe UI Symbol", 12))
         style.map("Icon.TButton",
-                  background=[("active", BG), ("pressed", BG)],
-                  foreground=[("disabled", "#808080")],
-                  relief=[("pressed", "sunken"), ("active", "raised")])
+                  background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
+                              ("disabled", SURFACE_HOVER)],
+                  foreground=[("disabled", "#A19F9D")])
 
+        # Data grid: white rows, near-white header, tinted selection row.
         style.configure("Treeview",
-                        background="#FFFFFF",
-                        fieldbackground="#FFFFFF",
+                        background=SURFACE,
+                        fieldbackground=SURFACE,
                         foreground=TEXT,
-                        rowheight=22,
+                        rowheight=32,
                         bordercolor=BORDER,
-                        lightcolor=BORDER,
-                        darkcolor=BORDER,
-                        relief="sunken",
-                        borderwidth=2)
+                        relief="flat",
+                        borderwidth=1,
+                        font=(FONT_FAMILY, 9))
         style.configure("Treeview.Heading",
-                        background=BG,
-                        foreground=TEXT,
-                        relief="groove",
-                        borderwidth=2,
-                        padding=(4, 4),
-                        font=("Tahoma", 9, "bold"))
-        style.map("Treeview.Heading", background=[("active", BG), ("pressed", BG)])
+                        background=SURFACE_ALT,
+                        foreground="#424242",
+                        relief="flat",
+                        borderwidth=1,
+                        padding=(8, 7),
+                        font=(FONT_SEMIBOLD, 9))
+        style.map("Treeview.Heading",
+                  background=[("active", SURFACE_HOVER), ("pressed", SURFACE_PRESSED)])
         style.map("Treeview",
-                  background=[("selected", ACCENT)],
-                  foreground=[("selected", "#FFFFFF")])
+                  background=[("selected", ACCENT_SOFT)],
+                  foreground=[("selected", TEXT)])
 
-        style.configure("Vertical.TScrollbar", gripcount=0, background=BG, troughcolor="#E4E4E4",
-                        bordercolor=BORDER, relief="raised", borderwidth=2, arrowcolor=TEXT)
-        style.configure("Horizontal.TScrollbar", gripcount=0, background=BG, troughcolor="#E4E4E4",
-                        bordercolor=BORDER, relief="raised", borderwidth=2, arrowcolor=TEXT)
+        # Slim, flat scrollbars on a near-white trough.
+        style.configure("Vertical.TScrollbar", gripcount=0, background="#C8C8C8",
+                        troughcolor=SURFACE_HOVER, bordercolor=BORDER,
+                        relief="flat", borderwidth=0, arrowcolor=MUTED)
+        style.configure("Horizontal.TScrollbar", gripcount=0, background="#C8C8C8",
+                        troughcolor=SURFACE_HOVER, bordercolor=BORDER,
+                        relief="flat", borderwidth=0, arrowcolor=MUTED)
 
     def _make_nav_button(self, parent, text, command):
-        # Classic raised push button; the active tab is pressed (sunken).
+        # Fluent nav item: borderless text button; the active page gets the
+        # brand-tint fill with an accent label, hovering gets a subtle fill.
         btn = tk.Button(
             parent, text=text, command=command,
-            bg=SURFACE, fg=TEXT, activebackground=SURFACE, activeforeground=TEXT,
-            relief="raised", bd=2, padx=10, pady=3,
-            font=tkfont.nametofont("TkDefaultFont"),
+            bg=SURFACE, fg="#424242",
+            activebackground=SURFACE_HOVER, activeforeground=TEXT,
+            relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
+            font=self._nav_font,
         )
+        btn.bind("<Enter>", lambda e, b=btn: self._on_nav_hover(b, True))
+        btn.bind("<Leave>", lambda e, b=btn: self._on_nav_hover(b, False))
         return btn
+
+    def _on_nav_hover(self, btn, entering):
+        if btn is self._nav_buttons.get(self.active_tab_name):
+            return  # the active pill keeps its tint while hovered
+        btn.configure(bg=SURFACE_HOVER if entering else SURFACE)
 
     def _sync_nav(self):
         for name, btn in self._nav_buttons.items():
             active = name == self.active_tab_name
-            f = tkfont.nametofont("TkDefaultFont").copy()
             if active:
-                f.configure(weight="bold")
-            btn.configure(
-                bg=SURFACE, fg=TEXT,
-                relief="sunken" if active else "raised",
-                font=f,
-            )
-            btn._nav_font_ref = f  # keep reference
+                btn.configure(bg=ACCENT_SOFT, fg=ACCENT, font=self._nav_font_active)
+            else:
+                btn.configure(bg=SURFACE, fg="#424242", font=self._nav_font)
 
     def show_tab(self, name):
         tabs = {
@@ -222,6 +287,7 @@ class JobTrackerApp(ttk.Frame):
         if old in tabs:
             tabs[old].pack_forget()
         self.companies_tab._on_mousewheel_unbind_all()
+        self.cover_letter_tab._on_mousewheel_unbind_all()
 
         self.active_tab_name = name
         tabs[name].pack(fill="both", expand=True)
@@ -231,6 +297,7 @@ class JobTrackerApp(ttk.Frame):
             self.companies_tab._on_mousewheel_bind_all()
             self.companies_tab.refresh()
         else:
+            self.cover_letter_tab._on_mousewheel_bind_all()
             self.cover_letter_tab.refresh()
             self.root.after(80, lambda: self.cover_letter_tab.url_entry.focus_set())
 

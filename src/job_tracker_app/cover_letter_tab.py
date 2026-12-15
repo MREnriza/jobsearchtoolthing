@@ -6,10 +6,13 @@ UI for the pipeline in ``app_core.generate_cover_letter_docx``. Card 1
 once valid) plus the CV import/check (exactly one PDF in
 ``user_data/userCV/``, re-checked every 2 s). The tab also checks that
 an AI API key is set (re-checkable any time via the refresh-icon button
-next to "Open AI settings"), takes a job-posting URL, then runs generation on
+next to "Open AI settings"), takes a job-posting URL and/or a pasted job
+description in card 2 (at least one required, and any URL must be a valid
+http/https URL — see ``_job_input_error``), then runs generation on
 a background thread — progress and result come back via a queue polled
 with ``after`` — and offers to open the generated DOCX or its folder
-in ``user_data/cover letters/``.
+in ``user_data/cover letters/``. Mouse-wheel scrolling is bound globally
+while this tab is shown (the pasted-text box scrolls itself first).
 """
 import os
 import queue
@@ -28,9 +31,12 @@ from .app_core import (
     APP_TITLE,
     BG,
     BORDER,
+    BORDER_STRONG,
     COVER_LETTER_DIR,
     DANGER,
     DEFAULT_AI_CONFIG,
+    FONT_FAMILY,
+    FONT_SEMIBOLD,
     MUTED,
     SUCCESS,
     SURFACE,
@@ -44,6 +50,7 @@ from .app_core import (
     extract_pdf_text,
     find_cv_files,
     generate_cover_letter_docx,
+    is_valid_url,
     normalize_user_details,
     read_ai_config,
     read_user_details,
@@ -52,13 +59,14 @@ from .app_core import (
 )
 
 class CoverLetterTab(ttk.Frame):
-    """Generate a cover-letter DOCX from your details/CV and a posting URL."""
+    """Generate a cover-letter DOCX from your details/CV and a job posting
+    given as a URL and/or pasted description text.
+    """
 
     CV_WATCH_INTERVAL_MS = 2000
 
     def __init__(self, parent, root):
         super().__init__(parent)
-        self.root = root
 
         self.url_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Ready.")
@@ -74,6 +82,7 @@ class CoverLetterTab(ttk.Frame):
         self._details_load_error = None
         self._api_key_tooltip = None
         self._api_key_tooltip_job = None
+        self._wheel_bound = False
 
         # Contact details for the letterhead, loaded from
         # user_data/user_details.json; validation/saving lives in app_core.
@@ -95,37 +104,41 @@ class CoverLetterTab(ttk.Frame):
         self.after(self.CV_WATCH_INTERVAL_MS, self._watch_cv_folder)
 
     def _cancel_details_save_on_destroy(self, event):
-        if event.widget is self and self._details_save_job is not None:
+        if event.widget is not self:
+            return
+        if self._details_save_job is not None:
             try:
                 self.after_cancel(self._details_save_job)
             except tk.TclError:
                 pass
             self._details_save_job = None
+        self._on_mousewheel_unbind_all()
 
     def _make_fonts(self):
-        base = tkfont.nametofont("TkDefaultFont")
-        self._title_font = base.copy()
-        self._title_font.configure(size=12, weight="bold")
-        self._section_font = base.copy()
-        self._section_font.configure(size=10, weight="bold")
-        self._body_font = base.copy()
-        self._body_font.configure(size=9)
-        self._small_font = base.copy()
-        self._small_font.configure(size=8)
+        # Fluent type scale: semibold headings, regular body/caption text.
+        self._title_font = tkfont.Font(family=FONT_SEMIBOLD, size=14)
+        self._section_font = tkfont.Font(family=FONT_SEMIBOLD, size=11)
+        self._body_font = tkfont.Font(family=FONT_FAMILY, size=9)
+        self._small_font = tkfont.Font(family=FONT_FAMILY, size=8)
+        self._label_font = tkfont.Font(family=FONT_SEMIBOLD, size=9)
 
     def _card(self, parent, title, subtitle=None):
-        # A grooved group box on the silver face. The returned body's
-        # _header_frame attribute holds the title row, so callers can place
-        # actions next to the title (see step 3 in _build_ui).
+        # A Fluent card: white layer with a hairline stroke on the grey
+        # canvas. The returned body's _header_frame attribute holds the
+        # title row, so callers can place actions next to the title
+        # (see step 3 in _build_ui).
         card = tk.Frame(
             parent,
             bg=SURFACE,
-            relief="groove",
-            bd=2,
-            padx=12,
-            pady=10,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=BORDER,
+            padx=20,
+            pady=16,
         )
-        card.pack(fill="x", pady=(0, 10))
+        card.pack(fill="x", pady=(0, 12))
         header = tk.Frame(card, bg=SURFACE)
         header.pack(fill="x")
         tk.Label(header, text=title, font=self._section_font, bg=SURFACE, fg=TEXT).pack(side="left")
@@ -138,9 +151,9 @@ class CoverLetterTab(ttk.Frame):
                 fg=MUTED,
                 justify="left",
                 anchor="w",
-            ).pack(fill="x", anchor="w", pady=(3, 0))
+            ).pack(fill="x", anchor="w", pady=(4, 0))
         body = tk.Frame(card, bg=SURFACE)
-        body.pack(fill="x", pady=(10, 0))
+        body.pack(fill="x", pady=(12, 0))
         body._header_frame = header
         return body
 
@@ -151,20 +164,20 @@ class CoverLetterTab(ttk.Frame):
         self.scrollbar.pack(side="right", fill="y")
         self.canvas.pack(side="left", fill="both", expand=True)
 
-        self.inner = ttk.Frame(self.canvas, padding=(12, 10, 12, 14))
+        self.inner = ttk.Frame(self.canvas, padding=(20, 16, 20, 20))
         self._canvas_window = self.canvas.create_window((0, 0), window=self.inner, anchor="nw")
         self.inner.bind("<Configure>", self._on_inner_configure)
         self.canvas.bind("<Configure>", self._on_canvas_configure)
-        self.canvas.bind("<MouseWheel>", self._on_mousewheel)
-        self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-3, "units"))
-        self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(3, "units"))
+        # Mouse-wheel scrolling is bound globally while this tab is shown
+        # (_on_mousewheel_bind_all, called from main.show_tab): binding only
+        # the canvas never fires when the pointer is over a card/entry.
 
         header = tk.Frame(self.inner, bg=BG)
         header.pack(fill="x", pady=(0, 8))
         tk.Label(header, text="Cover Letter Creation", font=self._title_font, bg=BG, fg=TEXT).pack(anchor="w")
         tk.Label(
             header,
-            text="Generate a tailored letter from your CV and a public job-posting URL.",
+            text="Generate a tailored letter from your CV and a job posting — by URL and/or pasted description.",
             font=self._body_font,
             bg=BG,
             fg=MUTED,
@@ -185,8 +198,8 @@ class CoverLetterTab(ttk.Frame):
         for index, (key, label) in enumerate(USER_DETAIL_FIELDS):
             row, col = divmod(index, 2)
             tk.Label(
-                fields, text=label, font=self._small_font, bg=SURFACE, fg=MUTED,
-            ).grid(row=row * 2, column=col, sticky="w", padx=(0 if col == 0 else 10, 0))
+                fields, text=label, font=self._label_font, bg=SURFACE, fg=TEXT,
+            ).grid(row=row * 2, column=col, sticky="w", padx=(0 if col == 0 else 12, 0))
             entry = ttk.Entry(
                 fields, textvariable=self.detail_vars[key], font=self._body_font
             )
@@ -211,18 +224,75 @@ class CoverLetterTab(ttk.Frame):
         self.cv_state_frame = tk.Frame(self.details_card, bg=SURFACE)
         self.cv_state_frame.pack(fill="x")
 
-        url_body = self._card(
+        job_body = self._card(
             self.inner,
-            "2. Job posting URL",
-            "Paste the full URL of the vacancy. The letter and AI prompt use the posting as context.",
+            "2. Job Description",
+            "Use the posting URL, paste the job description copied from the website, "
+            "or both — at least one is required. The letter and AI prompt use it as context.",
         )
-        url_row = tk.Frame(url_body, bg=SURFACE)
-        url_row.pack(fill="x")
+        tk.Label(
+            job_body, text="Job posting URL", font=self._label_font,
+            bg=SURFACE, fg=TEXT, anchor="w",
+        ).pack(fill="x")
+        url_row = tk.Frame(job_body, bg=SURFACE)
+        url_row.pack(fill="x", pady=(2, 0))
         self.url_entry = ttk.Entry(url_row, textvariable=self.url_var, font=self._body_font)
         self.url_entry.pack(side="left", fill="x", expand=True, ipady=5)
-        self.url_var.trace_add("write", lambda *_: self._update_generate_state())
+        self.url_var.trace_add("write", lambda *_: self._on_url_changed())
 
-        actions = tk.Frame(url_body, bg=SURFACE)
+        or_row = tk.Frame(job_body, bg=SURFACE)
+        or_row.pack(fill="x", pady=(14, 0))
+        tk.Frame(or_row, bg=BORDER, height=1).pack(side="left", fill="x", expand=True)
+        tk.Label(
+            or_row, text="—— or ——", font=self._small_font, bg=SURFACE, fg=MUTED, padx=10,
+        ).pack(side="left")
+        tk.Frame(or_row, bg=BORDER, height=1).pack(side="left", fill="x", expand=True)
+
+        desc_header = tk.Frame(job_body, bg=SURFACE)
+        desc_header.pack(fill="x", pady=(10, 0))
+        tk.Label(
+            desc_header, text="Job description", font=self._label_font,
+            bg=SURFACE, fg=TEXT, anchor="w",
+        ).pack(side="left")
+        self.paste_button = ttk.Button(
+            desc_header,
+            text="\U0001F4CB Paste from clipboard",
+            command=self._paste_from_clipboard,
+        )
+        self.paste_button.pack(side="right")
+
+        desc_frame = tk.Frame(job_body, bg=SURFACE)
+        desc_frame.pack(fill="x", pady=(4, 0))
+        self.job_description_text = tk.Text(
+            desc_frame,
+            height=8,
+            width=80,
+            wrap="word",
+            font=self._body_font,
+            bg=SURFACE,
+            fg=TEXT,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER_STRONG,
+            highlightcolor=ACCENT,
+            padx=8,
+            pady=6,
+            insertbackground=TEXT,
+            undo=True,
+        )
+        desc_scrollbar = ttk.Scrollbar(
+            desc_frame, orient="vertical", command=self.job_description_text.yview
+        )
+        self.job_description_text.configure(yscrollcommand=desc_scrollbar.set)
+        desc_scrollbar.pack(side="right", fill="y")
+        self.job_description_text.pack(side="left", fill="both", expand=True)
+        self.job_description_text.bind("<<Modified>>", self._on_job_description_changed)
+        self.job_description_text.bind("<MouseWheel>", self._on_job_description_mousewheel)
+        self.job_description_text.bind("<Button-4>", self._on_job_description_mousewheel)
+        self.job_description_text.bind("<Button-5>", self._on_job_description_mousewheel)
+
+        actions = tk.Frame(job_body, bg=SURFACE)
         actions.pack(fill="x", pady=(12, 0))
         self.generate_button = ttk.Button(
             actions,
@@ -256,7 +326,7 @@ class CoverLetterTab(ttk.Frame):
         self.check_api_key_button.bind("<ButtonPress>", self._cancel_api_key_tooltip, add="+")
         self.check_api_key_button.bind("<Destroy>", self._cancel_api_key_tooltip, add="+")
         self.ai_note_label = tk.Label(
-            url_body,
+            job_body,
             text="",
             font=self._small_font,
             bg=SURFACE,
@@ -306,10 +376,75 @@ class CoverLetterTab(ttk.Frame):
     def _on_canvas_configure(self, event):
         self.canvas.itemconfigure(self._canvas_window, width=event.width)
 
-    def _on_mousewheel(self, event):
+    def _on_mousewheel_bind_all(self):
+        if self._wheel_bound:
+            return
+        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
+        self.canvas.bind_all("<Button-4>", self._on_mousewheel_linux, add="+")
+        self.canvas.bind_all("<Button-5>", self._on_mousewheel_linux, add="+")
+        self._wheel_bound = True
+
+    def _on_mousewheel_unbind_all(self):
+        if not getattr(self, "_wheel_bound", False):
+            return
+        try:
+            self.canvas.unbind_all("<MouseWheel>")
+            self.canvas.unbind_all("<Button-4>")
+            self.canvas.unbind_all("<Button-5>")
+        except tk.TclError:
+            pass
+        self._wheel_bound = False
+
+    @staticmethod
+    def _wheel_direction(event):
+        # -1 scrolls up, +1 scrolls down, 0 = not a wheel event.
+        if getattr(event, "num", 0) == 4:
+            return -1
+        if getattr(event, "num", 0) == 5:
+            return 1
         delta = getattr(event, "delta", 0)
-        if delta:
-            self.canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+        if delta > 0:
+            return -1
+        if delta < 0:
+            return 1
+        return 0
+
+    @staticmethod
+    def _wheel_steps(event):
+        # Lines per event: 3 per Windows notch (delta is a multiple of 120).
+        if getattr(event, "num", 0) in (4, 5):
+            return 3
+        delta = getattr(event, "delta", 0)
+        if not delta:
+            return 0
+        return max(1, int(round(abs(delta) / 120))) * 3
+
+    def _on_mousewheel(self, event):
+        scroll = self._wheel_direction(event) * self._wheel_steps(event)
+        if scroll:
+            self.canvas.yview_scroll(scroll, "units")
+
+    def _on_mousewheel_linux(self, event):
+        scroll = self._wheel_direction(event) * self._wheel_steps(event)
+        if scroll:
+            self.canvas.yview_scroll(scroll, "units")
+
+    def _on_job_description_mousewheel(self, event):
+        # While the pasted text has room to scroll in the wheel's direction,
+        # scroll it (and stop the class/all bindings from also scrolling the
+        # tab). At its limits, fall through so the bind_all handler scrolls
+        # the tab itself.
+        direction = self._wheel_direction(event)
+        steps = self._wheel_steps(event)
+        if not direction or not steps:
+            return None
+        first, last = self.job_description_text.yview()
+        if direction < 0 and first <= 0.0:
+            return None
+        if direction > 0 and last >= 1.0:
+            return None
+        self.job_description_text.yview_scroll(direction * steps, "units")
+        return "break"
 
     def refresh(self):
         self._sync_details_ui()
@@ -325,10 +460,12 @@ class CoverLetterTab(ttk.Frame):
     def _default_status(self):
         if self.busy:
             return
-        cv_files = find_cv_files()
-        if len(cv_files) != 1:
+        # Use the signature cached by _refresh_cv_state/_watch_cv_folder
+        # instead of rescanning the CV folder on every keystroke.
+        cv_count = len(self._cv_signature or ())
+        if cv_count != 1:
             self._set_status(
-                "Import a CV PDF to begin.", MUTED if not cv_files else DANGER, is_default=True
+                "Import a CV PDF to begin.", MUTED if not cv_count else DANGER, is_default=True
             )
         elif self._details_errors():
             self._set_status(
@@ -338,9 +475,11 @@ class CoverLetterTab(ttk.Frame):
             )
         elif not self._ai_ready:
             self._set_status(self._ai_note, DANGER, is_default=True)
-        elif not self.url_var.get().strip():
+        elif self._job_input_error():
             self._set_status(
-                "Paste a job-posting URL, then generate the letter.", MUTED, is_default=True
+                self._job_input_error(),
+                DANGER if (self.url_var.get().strip() or self._job_description_text()) else MUTED,
+                is_default=True,
             )
         else:
             self._set_status("Ready to create a cover letter.", SUCCESS, is_default=True)
@@ -415,6 +554,21 @@ class CoverLetterTab(ttk.Frame):
         for child in self.cv_state_frame.winfo_children():
             child.destroy()
 
+    def _make_cv_panel(self):
+        panel = tk.Frame(
+            self.cv_state_frame,
+            bg=SURFACE_ALT,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=BORDER,
+            padx=16,
+            pady=12,
+        )
+        panel.pack(fill="x")
+        return panel
+
     def _refresh_cv_state(self):
         try:
             cv_files = find_cv_files()
@@ -439,15 +593,7 @@ class CoverLetterTab(ttk.Frame):
         self._clear_cv_state()
 
         if not cv_files:
-            panel = tk.Frame(
-                self.cv_state_frame,
-                bg=SURFACE_ALT,
-                relief="sunken",
-                bd=2,
-                padx=12,
-                pady=10,
-            )
-            panel.pack(fill="x")
+            panel = self._make_cv_panel()
             tk.Label(
                 panel,
                 text="No CV imported yet. Add a PDF to user_data/userCV or use the button below.",
@@ -474,15 +620,7 @@ class CoverLetterTab(ttk.Frame):
                 justify="left",
             ).pack(anchor="w", pady=(8, 0))
         elif len(cv_files) == 1:
-            panel = tk.Frame(
-                self.cv_state_frame,
-                bg=SURFACE_ALT,
-                relief="sunken",
-                bd=2,
-                padx=12,
-                pady=10,
-            )
-            panel.pack(fill="x")
+            panel = self._make_cv_panel()
             tk.Label(
                 panel,
                 text=f"CV ready: {cv_files[0].name}",
@@ -510,15 +648,7 @@ class CoverLetterTab(ttk.Frame):
                 command=self._open_cv_folder,
             ).pack(anchor="w", pady=(10, 0))
         else:
-            panel = tk.Frame(
-                self.cv_state_frame,
-                bg=SURFACE_ALT,
-                relief="sunken",
-                bd=2,
-                padx=12,
-                pady=10,
-            )
-            panel.pack(fill="x")
+            panel = self._make_cv_panel()
             tk.Label(
                 panel,
                 text=f"{len(cv_files)} CV PDFs found. Remove all but one to continue.",
@@ -646,24 +776,89 @@ class CoverLetterTab(ttk.Frame):
             tooltip,
             text="Check API key",
             font=self._small_font,
-            bg=SURFACE_ALT,
+            bg=SURFACE,
             fg=TEXT,
-            padx=6,
-            pady=3,
-            relief="solid",
-            bd=1,
+            padx=8,
+            pady=4,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=BORDER,
         ).pack()
         self._api_key_tooltip = tooltip
+
+    def _job_input_error(self):
+        """Return why the URL/description inputs can't be used yet, or "".
+
+        At least one of the two boxes must be filled, and any URL that is
+        filled in must be valid (a pasted description needs no particular
+        shape beyond being non-blank text). A malformed URL blocks
+        generation even when a description is also pasted, so the mistake
+        is fixed or cleared instead of silently ignored.
+        """
+        url = self.url_var.get().strip()
+        if url and not is_valid_url(url):
+            return (
+                "Job posting URL: enter a full http:// or https:// URL, "
+                "or clear it to use the pasted description alone."
+            )
+        if not url and not self._job_description_text():
+            return "Paste a job-posting URL and/or the job description, then generate the letter."
+        return ""
+
+    def _on_url_changed(self):
+        self._update_generate_state()
+        if not self.busy and self._status_is_default:
+            self._default_status()
+
+    def _job_description_text(self):
+        """Return the pasted job description, stripped (the field has no length limit)."""
+        if not hasattr(self, "job_description_text"):
+            return ""
+        return self.job_description_text.get("1.0", "end-1c").strip()
+
+    def _on_job_description_changed(self, event=None):
+        if not hasattr(self, "job_description_text"):
+            return
+        # <<Modified>> fires on every edit (typing, Ctrl+V, paste button,
+        # undo); clear the flag so the next edit fires again.
+        try:
+            if self.job_description_text.edit_modified():
+                self.job_description_text.edit_modified(False)
+        except tk.TclError:
+            pass
+        self._update_generate_state()
+        if not self.busy and self._status_is_default:
+            self._default_status()
+
+    def _paste_from_clipboard(self):
+        try:
+            text = self.clipboard_get()
+        except tk.TclError:
+            text = ""
+        if not text.strip():
+            messagebox.showwarning(
+                APP_TITLE,
+                "The clipboard is empty. Copy the job description from the "
+                "website first, then try again.",
+                parent=self,
+            )
+            return
+        self.job_description_text.insert("insert", text)
+        self.job_description_text.see("insert")
+        self.job_description_text.focus_set()
+        self._update_generate_state()
 
     def _update_generate_state(self):
         if not hasattr(self, "generate_button"):
             return
-        url_ready = bool(self.url_var.get().strip())
+        job_ready = not self._job_input_error()
         can_generate = (
             self._cv_ready
             and not self._details_errors()
             and self._ai_ready
-            and url_ready
+            and job_ready
             and not self.busy
         )
         self.generate_button.configure(state="normal" if can_generate else "disabled")
@@ -706,8 +901,9 @@ class CoverLetterTab(ttk.Frame):
 
     def _generate(self):
         url = self.url_var.get().strip()
-        if not url:
-            messagebox.showwarning(APP_TITLE, "Paste a job-posting URL first.", parent=self)
+        job_description = self._job_description_text()
+        if self._job_input_error():
+            messagebox.showwarning(APP_TITLE, self._job_input_error(), parent=self)
             return
         if not self._cv_ready:
             self._refresh_cv_state()
@@ -736,18 +932,23 @@ class CoverLetterTab(ttk.Frame):
         self._set_status("Starting…", ACCENT)
 
         thread = threading.Thread(
-            target=self._worker, args=(url, self._details_values()), daemon=True
+            target=self._worker,
+            args=(url, job_description, self._details_values()),
+            daemon=True,
         )
         thread.start()
         self.after(100, self._poll_worker)
 
-    def _worker(self, url, user_details):
+    def _worker(self, url, job_description, user_details):
         def report(message):
             self._progress_queue.put(("progress", message))
 
         try:
             docx_path, result = generate_cover_letter_docx(
-                url, user_details=user_details, progress=report
+                url,
+                user_details=user_details,
+                progress=report,
+                job_description=job_description,
             )
         except Exception as exc:
             self._progress_queue.put(("error", exc))

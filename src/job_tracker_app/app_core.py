@@ -8,10 +8,11 @@
 - Cover letters: validated/persisted contact details
   (``user_details.json``) printed into the letterhead, extract CV text
   (PyMuPDF), fetch a job posting (Workday CXS endpoint or plain HTML,
-  plus best-effort employer pages), call an OpenAI-compatible chat API
-  (``model: "auto"`` picks the best listed text model), normalise the
-  JSON reply, and fill the DOCX template by replacing its
-  date/salutation/body paragraphs.
+  plus best-effort employer pages) and/or text pasted by the user
+  (``resolve_job_text``; ``is_valid_url`` checks posting URLs), call an
+  OpenAI-compatible chat API (``model: "auto"`` picks the best listed
+  text model), normalise the JSON reply, and fill the DOCX template by
+  replacing its date/salutation/body paragraphs.
 """
 
 import csv
@@ -34,18 +35,28 @@ from urllib.request import Request, urlopen
 
 APP_TITLE = "Job Tracker"
 
-# UI palette - Windows 98 classic
-BG = "#C0C0C0"          # window face
-SURFACE = "#C0C0C0"     # raised/background face
-SURFACE_ALT = "#FFFFFF"  # sunken input/list background
-BORDER = "#000000"
-TEXT = "#000000"
-MUTED = "#404040"
-ACCENT = "#000080"
-ACCENT_HOVER = "#000080"
-ACCENT_SOFT = "#C0C0C0"
-DANGER = "#800000"
-SUCCESS = "#008000"
+# UI palette - Microsoft Fluent Design System (Fluent 2, light theme).
+# Solid hex equivalents of Fluent's neutral/brand tokens (which are defined
+# with transparency over the layer beneath them).
+BG = "#F5F5F5"             # app canvas (neutralBackground3)
+SURFACE = "#FFFFFF"        # cards / layers (neutralBackground1)
+SURFACE_ALT = "#FAFAFA"    # subtle fill on a card (neutralBackground2)
+SURFACE_HOVER = "#F5F5F5"  # hover fill (neutralBackground3 on a layer)
+SURFACE_PRESSED = "#EDEBE9"  # pressed fill (neutralBackground3Pressed)
+BORDER = "#E0E0E0"         # card / divider stroke (neutralStroke2-ish)
+BORDER_STRONG = "#A6A6A6"  # input & button stroke (neutralStrokeAccessible-ish)
+TEXT = "#242424"           # neutralForeground1
+MUTED = "#616161"          # neutralForeground2
+ACCENT = "#0F6CBD"         # brandPrimary (communication blue)
+ACCENT_HOVER = "#115EA3"   # brandPrimaryHover
+ACCENT_PRESSED = "#0F548C"  # brandPrimaryPressed
+ACCENT_SOFT = "#EAF1FA"    # brand tint (10% brand over white): selected rows/nav
+DANGER = "#C50F1F"         # paletteRedForeground1-ish / error
+SUCCESS = "#107C10"        # paletteGreenForeground1-ish / success
+
+FONT_FAMILY = "Segoe UI"            # Fluent's typeface on Windows
+FONT_SEMIBOLD = "Segoe UI Semibold"  # Fluent's 600-weight headings/labels
+FONT_MONO = "Consolas"
 
 if getattr(sys, "frozen", False):
     executable_dir = Path(sys.executable).resolve().parent
@@ -309,10 +320,7 @@ class _PageTextParser(HTMLParser):
             self.parts.append(data)
 
     def text(self):
-        text = "".join(self.parts)
-        text = re.sub(r"[ \t\r\f\v]+", " ", text)
-        text = re.sub(r"\n\s*\n+", "\n\n", text)
-        return text.strip()
+        return _clean_whitespace("".join(self.parts))
 
 
 def _clean_whitespace(text):
@@ -490,12 +498,15 @@ def find_cv_files():
 
 
 def extract_pdf_text(path):
-    """Extract text from a digital PDF. Raises a friendly error if unavailable."""
+    """Extract text from a digital PDF. Raises a friendly error if unavailable.
+
+    Only the first ``MAX_CV_CHARS`` characters are ever used, so reading
+    stops as soon as that much raw text has been collected instead of
+    extracting every page of a long PDF.
+    """
     try:
-        try:
-            import pymupdf as fitz
-        except ImportError:
-            import fitz  # older PyMuPDF releases
+        import pymupdf  # PyMuPDF>=1.24 (see requirements.txt); the old
+        # ``fitz`` import name was for pre-1.24 releases and is not needed.
     except ImportError as exc:
         raise RuntimeError(
             "PyMuPDF is not installed, so the CV PDF cannot be read. "
@@ -503,14 +514,19 @@ def extract_pdf_text(path):
         ) from exc
 
     try:
-        doc = fitz.open(str(path))
+        doc = pymupdf.open(str(path))
     except Exception as exc:
         raise RuntimeError(f"Could not open the CV PDF:\n{exc}") from exc
 
     try:
         pages = []
+        collected = 0
         for page in doc:
-            pages.append(page.get_text("text") or "")
+            page_text = page.get_text("text") or ""
+            pages.append(page_text)
+            collected += len(page_text)
+            if collected >= MAX_CV_CHARS:
+                break
     finally:
         doc.close()
 
@@ -523,10 +539,23 @@ def extract_pdf_text(path):
     return text[:MAX_CV_CHARS]
 
 
+def is_valid_url(url):
+    """Return True for a full http:// or https:// URL with a host part.
+
+    This is the same shape ``_http_get`` accepts: an ``http``/``https``
+    scheme, a non-empty host, and no whitespace anywhere (a pasted URL
+    with a stray space is not usable as-is).
+    """
+    text = (url or "").strip()
+    if not text or any(ch.isspace() for ch in text):
+        return False
+    parsed = urlparse(text)
+    return parsed.scheme.lower() in ("http", "https") and bool(parsed.netloc)
+
+
 def _http_get(url, timeout=15, extra_headers=None, attempts=3):
     """GET a URL with browser-like headers and limited retry/backoff."""
-    parsed = urlparse(url)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if not is_valid_url(url):
         raise RuntimeError("Enter a full http:// or https:// job-posting URL.")
 
     headers = dict(BROWSER_HEADERS)
@@ -731,6 +760,37 @@ def fetch_job_posting(url):
             combined += f"\n\n--- Employer website: {link} ---\n{employer_text}"
 
     return combined[:MAX_JOB_CHARS]
+
+
+def resolve_job_text(url="", job_description=""):
+    """Combine the posting text from a URL and/or text pasted by the user.
+
+    ``job_description`` is the posting text the user copied from the
+    website and pasted into the "2. Job Description" field; it has no
+    length limit here. A URL alone behaves exactly as before
+    (``fetch_job_posting`` caps fetched text at ``MAX_JOB_CHARS``). When
+    both are given, the fetched text comes first, followed by the pasted
+    text. When the URL cannot be read but pasted text is present, the
+    pasted text is used on its own instead of failing.
+    """
+    url = (url or "").strip()
+    pasted = (job_description or "").strip()
+
+    if url:
+        try:
+            fetched = fetch_job_posting(url)
+        except Exception:
+            if not pasted:
+                raise
+        else:
+            if pasted:
+                return f"{fetched}\n\n--- Job description pasted by the user ---\n{pasted}"
+            return fetched
+
+    if pasted:
+        return pasted
+
+    raise RuntimeError("Enter a job-posting URL and/or paste the job description.")
 
 
 def parse_ai_json(raw):
@@ -1156,16 +1216,19 @@ def safe_filename(name):
     return (cleaned or "Cover Letter")[:90]
 
 
-def generate_cover_letter_docx(url, user_details=None, progress=None):
+def generate_cover_letter_docx(url="", user_details=None, progress=None, job_description=""):
     """Full cover-letter pipeline.
 
-    ``user_details`` are the "Your Details" contact fields printed into
-    the letterhead; when omitted they are loaded from
-    ``user_details.json``. Invalid details raise before any file or
-    network work. Returns ``(docx_path, result)`` where ``result`` is
-    the normalised AI reply (company/recipient/body/…) plus the model
-    used. ``progress``, if given, is called with a short status string
-    per stage.
+    The posting context comes from ``url`` (fetched as before) and/or
+    ``job_description`` (text pasted by the user from the website, with
+    no length limit); see ``resolve_job_text``. Either, both, or only
+    the pasted text may be given. ``user_details`` are the "Your
+    Details" contact fields printed into the letterhead; when omitted
+    they are loaded from ``user_details.json``. Invalid details raise
+    before any file or network work. Returns ``(docx_path, result)``
+    where ``result`` is the normalised AI reply
+    (company/recipient/body/…) plus the model used. ``progress``, if
+    given, is called with a short status string per stage.
     """
     def report(message):
         if progress:
@@ -1195,8 +1258,15 @@ def generate_cover_letter_docx(url, user_details=None, progress=None):
     report("Reading CV...")
     cv_text = extract_pdf_text(cv_files[0])
 
-    report("Reading job posting...")
-    job_text = fetch_job_posting(url.strip())
+    url = (url or "").strip()
+    pasted_job = (job_description or "").strip()
+    if url and pasted_job:
+        report("Reading job posting and pasted job description...")
+    elif pasted_job:
+        report("Using pasted job description...")
+    else:
+        report("Reading job posting...")
+    job_text = resolve_job_text(url, pasted_job)
 
     report("Generating letter with AI...")
     prompt = _read_text(COVER_PROMPT_FILE)

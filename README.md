@@ -1,12 +1,12 @@
 # Job Tracker
 
-A Windows desktop app (Python + Tkinter, Windows 98-style theme) with three tabs:
+A Windows desktop app (Python + Tkinter, styled after Microsoft's Fluent Design System) with three tabs:
 
 | Tab | Job | Main file |
 |---|---|---|
 | **Job Tracking** | Record, edit, filter and import job applications. Stored in a local CSV. | `src/job_tracker_app/job_tracker_tab.py` |
 | **Companies** | Browse NL tech / foodtech / fintech companies by sector. Clicking a card opens a Google search for that company's careers page in a **new browser tab**. | `src/job_tracker_app/companies_tab.py` |
-| **Cover Letter Creation** | Paste a job-posting URL; the app reads the posting and your CV, asks an AI to write a tailored letter, and fills it into a Word template. | `src/job_tracker_app/cover_letter_tab.py` |
+| **Cover Letter Creation** | Paste a job-posting URL and/or the job description text copied from the website; the app reads the posting and your CV, asks an AI to write a tailored letter, and fills it into a Word template. | `src/job_tracker_app/cover_letter_tab.py` |
 
 Shared logic (paths, CSV handling, HTTP, AI, DOCX generation) lives in `src/job_tracker_app/app_core.py`. The app shell (top nav + styling) is in `main.py`. There are no tests.
 
@@ -32,15 +32,15 @@ You need Windows 10/11. There is **no installer and nothing to uninstall** — t
 
 - **Job Tracking** — fill in Job Role, Company and Country, press **Submit** (status/date are automatic). Double-click any cell to edit it (Enter saves, Esc cancels), click headers to sort, use the filters to search, and **Import CSV…** to load a spreadsheet (the dialog explains the format and can save a sample template). Everything saves instantly to `user_data/job_tracker.csv`.
 - **Companies** — expand a sector, then click a company card. That opens a Google search for `"<company> NL careers"` in a **new browser tab**.
-- **Cover Letter Creation** — setup: (1) in the **1. Your Details** card, fill in your Name, Email, Phone and City, Country — these are printed in every letter's letterhead/signature; they're validated as you type (the hint under the fields shows what's wrong) and saved automatically to `user_data/user_details.json` on this PC only, ready-filled next time you open the app; (2) import exactly **one** CV PDF via **Import CV PDF** (it must contain selectable text — scanned/image PDFs can't be read); (3) click **Open AI settings** and paste your own API key into `user_data/ai_settings.json` (default provider is Groq — create a free key with the provider and paste it after `"api_key":`; keep this file private, it's your credential), save the file, then click the ⟳ **Check API key** button next to **Open AI settings** (hover it for its name) to re-check the key straight away — the hint under the buttons and the Generate button update without switching tabs or restarting; (4) paste a public job-posting URL and press **Generate cover letter**. Letters land in `user_data/cover letters/` — **read and edit them before sending**; the AI can make mistakes. Generate stays greyed-out until the details, CV, API key and URL are all in place.
+- **Cover Letter Creation** — setup: (1) in the **1. Your Details** card, fill in your Name, Email, Phone and City, Country — these are printed in every letter's letterhead/signature; they're validated as you type (the hint under the fields shows what's wrong) and saved automatically to `user_data/user_details.json` on this PC only, ready-filled next time you open the app; (2) import exactly **one** CV PDF via **Import CV PDF** (it must contain selectable text — scanned/image PDFs can't be read); (3) click **Open AI settings** and paste your own API key into `user_data/ai_settings.json` (default provider is Groq — create a free key with the provider and paste it after `"api_key":`; keep this file private, it's your credential), save the file, then click the ⟳ **Check API key** button next to **Open AI settings** (hover it for its name) to re-check the key straight away — the hint under the buttons and the Generate button update without switching tabs or restarting; (4) in the **2. Job Description** card — split by an **—— or ——** divider — paste a public job-posting URL (a full `http://` or `https://` URL) and/or paste the job description copied from the website into the open field (use the 📋 **Paste from clipboard** button or Ctrl+V — the field has no character limit), then press **Generate cover letter**. At least one of the two must be filled in, and a URL, if given, must be valid (the status card says what to fix; a malformed URL blocks generation even if a description is also pasted — clear it to use the description alone). Letters land in `user_data/cover letters/` — **read and edit them before sending**; the AI can make mistakes. Generate stays greyed-out until the details, CV, API key and a valid URL and/or a pasted description are all in place.
 
 Cover-letter generation sends your CV text and the posting to the AI provider you configured (and Companies searches go to Google); tracking data itself never leaves your PC.
 
 ### Troubleshooting
 
 - **"Missing template/prompt/company CSV" errors (exe):** you moved/renamed the exe in a way that lost its bundle — re-download or rebuild it.
-- **Generate button disabled:** check the status card and the hint under **Your Details** — all four detail fields valid (real email, 7–15-digit phone, location as “City, Country”), exactly one CV PDF in `user_data/userCV/`, a real key in `ai_settings.json`, and a non-empty URL.
-- **Posting URL fails:** some sites need login or block bots; use the public careers-page URL. Workday links are handled specially.
+- **Generate button disabled:** check the status card and the hint under **Your Details** — all four detail fields valid (real email, 7–15-digit phone, location as “City, Country”), exactly one CV PDF in `user_data/userCV/`, a real key in `ai_settings.json`, and a valid job-posting URL and/or a pasted job description in **2. Job Description** (at least one filled in; a filled-in URL must be a full http/https URL).
+- **Posting URL fails:** some sites need login or block bots; use the public careers-page URL, or copy the description text from the page and paste it into the **2. Job Description** field instead — the letter can then be generated from the pasted text alone (if both are given, both are used). Workday links are handled specially.
 - **My data disappeared:** `user_data` is created relative to the exe's location (see Option A) — your old data is in the previous location's `user_data` folder.
 
 ## Quick start (developers)
@@ -51,7 +51,7 @@ $env:PYTHONPATH = (Resolve-Path .\src).Path
 py -m job_tracker_app
 ```
 
-On first run the app creates `user_data/` (plus `ai_settings.json` and `user_details.json` when the Cover Letter tab is used). To generate a cover letter you also need: valid **Your Details** fields, exactly **one** CV PDF in `user_data/userCV/`, and an API key in `user_data/ai_settings.json` (see [Cover letters](#3-cover-letter-creation)).
+On first run the app creates `user_data/` and an empty `job_tracker.csv`; because all three tabs are built at startup, the Cover Letter tab also creates `ai_settings.json` and `user_details.json` with defaults at that point (not only when the tab is first shown). To generate a cover letter you also need: valid **Your Details** fields, exactly **one** CV PDF in `user_data/userCV/`, and an API key in `user_data/ai_settings.json` (see [Cover letters](#3-cover-letter-creation)).
 
 ## Project layout
 
@@ -63,7 +63,7 @@ src/job_tracker_app/
                      posting/CV reading, AI call, DOCX writing, autocomplete ranking
   job_tracker_tab.py Component 1: Job Tracking tab (+ autocomplete entry, import dialog)
   companies_tab.py   Component 2: Companies tab (sector accordions + cards)
-  cover_letter_tab.py Component 3: Cover Letter tab (CV check, URL, background generation)
+  cover_letter_tab.py Component 3: Cover Letter tab (CV check, job description URL/paste, background generation)
 assets/              Shipped read-only data: icons, company CSV, AI prompt, DOCX template
 user_data/           Local, private: applications CSV, CV, AI settings, your details, generated letters
                      (.gitkeep placeholders are tracked so the folder structure exists in a clone;
@@ -88,7 +88,7 @@ File: `job_tracker_tab.py`; data helpers in `app_core.py` (`read_applications` /
 
 **Adding.** Role, company and country are all required; status defaults to `Applied` and the date to now (`YYYY-MM-DD HH:MM:SS`). Company/country fields autocomplete from earlier entries (countries also from a built-in list, with aliases like "usa" → "United States"); typed values are normalised to the previously used spelling so capitalisation doesn't create duplicates.
 
-**Table.** Colour-coded rows by status (Applied = pale yellow, Interviewing = blue, Offer = gold, Accepted = green, Rejected = pink, Withdrawn = grey italic; unknown free-text statuses fall back to alternating row shading). Click a header to sort (dates newest-first by default). Double-click a cell to edit inline — Enter/focus-out saves, Esc cancels; empty values are rejected and dates must parse. Delete removes the selection (Del/Backspace work too) after confirmation.
+**Table.** Colour-coded rows by status (subtle Fluent tints: Applied = blue, Interviewing = purple, Offer = amber, Accepted = green, Rejected = red, Withdrawn = grey italic; unknown free-text statuses fall back to alternating white/near-white row shading). Click a header to sort (dates newest-first by default). Double-click a cell to edit inline — Enter/focus-out saves, Esc cancels; empty values are rejected and dates must parse. Delete removes the selection (Del/Backspace work too) after confirmation.
 
 **Filtering.** Case-insensitive substring filters per column plus a search-all box and a status dropdown (`All` + the default statuses + any custom ones seen in the data). `Ctrl+F` focuses search.
 
@@ -98,7 +98,7 @@ File: `job_tracker_tab.py`; data helpers in `app_core.py` (`read_applications` /
 
 File: `companies_tab.py`; data from `assets/NL_tech_foodtech_fintech_career_pages.csv` via `app_core.read_companies()`.
 
-The CSV has columns `Company, Sector, Entity in IND sponsor list, KVK` (header aliases and `,`/`;`/tab delimiters are tolerated; rows without a company are skipped). The tab groups companies by sector into collapsible sections (collapsed by default, remembered only for the session), laid out as a responsive card grid that reflows with the window width. Each card shows the company name plus its IND-sponsor entity and KVK number. `Reload CSV` re-reads the file; `Expand all` / `Collapse all` toggle sections.
+The CSV has columns `Company, Sector, Entity in IND sponsor list, KVK` (header aliases and `,`/`;`/tab delimiters are tolerated; rows without a company are skipped). The tab groups companies by sector into collapsible sections (collapsed by default, remembered only for the session), laid out as a responsive card grid that reflows with the window width. Each card shows the company name plus its IND-sponsor entity and KVK number. Cards are built lazily the first time a sector is expanded, and switching to the tab reuses the rendered list unless the CSV changed on disk (mtime/size); `Reload CSV` forces a re-read either way. `Expand all` / `Collapse all` toggle sections.
 
 **Clicking a card does not open a stored URL** (the CSV has none) — it calls `webbrowser.open_new_tab()` with a Google search for `"<company> NL careers"` in your default browser. Mouse-wheel scrolling is bound globally only while this tab is active.
 
@@ -111,9 +111,9 @@ Files: `cover_letter_tab.py` (UI) and the pipeline in `app_core.py` (`generate_c
 **Prerequisites** — the Generate button stays disabled until all of these hold:
 
 1. **Your Details** fields are all valid (see [Your Details](#your-details-fields) below).
-2. Exactly one PDF in `user_data/userCV/` (the tab watches this folder every 2 s; import via the tab or copy a file in — scanned/image PDFs without selectable text are rejected).
+2. Exactly one PDF in `user_data/userCV/` (the tab watches this folder every 2 s; importing via the tab checks the PDF has selectable text, while a scanned/image PDF copied in by hand is only rejected when generation tries to read it).
 3. A real API key in `user_data/ai_settings.json` (below).
-4. A non-empty job-posting URL.
+4. A valid job-posting URL and/or a pasted job description (at least one of the two, in **2. Job Description**; a filled-in URL must be a full `http://`/`https://` URL — see `is_valid_url()` in `app_core.py`).
 
 #### Your Details fields
 
@@ -130,7 +130,7 @@ The first problem is shown under the fields (and in the status card) in real tim
 **Pipeline** (runs on a background thread so the UI stays responsive; progress is shown in the status card):
 
 1. `extract_pdf_text()` reads the CV with PyMuPDF (first 12,000 chars).
-2. `fetch_job_posting()` reads the posting: Workday URLs are converted to Workday's public CXS JSON endpoint; other URLs are fetched as HTML and stripped to text, then up to two linked employer-site pages (about/careers/company) are appended as context. Browser-like headers, retries with backoff, 2 MB cap, 12,000-char cap.
+2. `fetch_job_posting()` reads the posting: Workday URLs are converted to Workday's public CXS JSON endpoint; other URLs are fetched as HTML and stripped to text, then up to two linked employer-site pages (about/careers/company) are appended as context. Browser-like headers, retries with backoff, 2 MB cap, 12,000-char cap. `resolve_job_text()` combines that fetched text with any pasted description (the pasted field itself has no character limit and is sent in full); if both are given, both are used, and if the URL cannot be read but pasted text is present, the pasted text is used on its own.
 3. `assets/cover letter prompt.txt` + CV + posting are sent to an OpenAI-compatible `/chat/completions` endpoint (`call_ai_for_letter`). With `"model": "auto"` the best available text model is picked from the provider's `/models` list (cached 10 min; preferred list and scoring in `app_core`, fallback `openai/gpt-oss-120b`). The AI must return JSON (`company_name`, `recipient_name/type`, `body`, `strongest_connections`, `factuality_check`); the body is cleaned so it contains no salutation/sign-off.
 4. `write_filled_docx()` fills `assets/templatecoverletter.docx`: it replaces the paragraphs containing `[Date in…`, `[Company/Hirer Name]` and `[Body here]` in `word/document.xml` (matching visible text, since Word splits placeholders across runs), cloning paragraph/run formatting and copying every other part unchanged. The salutation is built locally (`cover_salutation`) — e.g. `Dear ASML Hiring Team,` — to avoid doubling like "Recruitment Team Hiring Team". It then swaps the entered **Your Details** values into every `[Your Name]` (header *and* signature), `[your.email@example.com]`, `[Your Phone Number]` and `[City, Country]` placeholder (`_replace_docx_detail` — only the placeholder substring is replaced, other paragraph text survives; a template with a detail hard-coded instead of a placeholder is left untouched), and rewrites the email link target (`mailto:`) in `word/_rels/document.xml.rels` to match.
 5. Output is written atomically to `user_data/cover letters/<Company>_Cover_Letter_<YYYY-MM-DD_HHMMSS>.docx`, then offered via *Open file* / *Open folder location*.
@@ -176,7 +176,7 @@ This produces `release/job_tracker_app.exe` and regenerates `job_tracker_app.spe
 
 ### Sharing via git (project owner)
 
-The local git history is ready to push as-is (branch `main`) — a fresh clone has the full code/`assets` tree, builds and runs, and starts with empty tracked data (no CV, API key or application history).
+A fresh clone has the full code/`assets` tree, builds and runs, and starts with empty tracked data (no CV, API key or application history). (Before pushing, commit any local changes first — see Step 2.)
 
 **Step 1 — create the GitHub repo.** On [github.com/new](https://github.com/new) (sign up first if needed): name it e.g. `job-tracker-app`, choose **Private** if it's just for a friend (you'll invite them in step 4) or **Public** if anyone may use it, and create it **completely empty** — do *not* tick “Add a README”, “.gitignore” or “license” initialisers, as that creates a conflicting first commit this local history can't fast-forward onto.
 
@@ -199,6 +199,6 @@ Notes: there is currently no `LICENSE` file, so default copyright applies — ad
 ## Development notes
 
 - **Tkinter threading:** generation runs in a daemon thread and reports back through a `queue` polled with `after(100, …)`; never touch widgets from the worker thread.
-- **Tab switching** (`main.show_tab`): re-clicking the active Companies/Cover Letter tab refreshes it; leaving Companies unbinds its global mouse-wheel bindings.
-- **Style** is set once in `main._setup_style` (ttk `clam` theme, Tahoma, silver `#C0C0C0` face, navy `#000080` selection). Colours/status colours are constants in `app_core.py` / `job_tracker_tab.py`.
+- **Tab switching** (`main.show_tab`): re-clicking the active Companies/Cover Letter tab refreshes it (Companies reuses its rendered cards unless the CSV changed; **Reload CSV** forces a re-read). Showing Companies or Cover Letter binds that tab's global mouse-wheel scrolling and leaving it unbinds it — on the Cover Letter tab the pasted-text box scrolls itself first and chains to the tab at its limits.
+- **Style** mimics the Microsoft Fluent Design System (light theme): Segoe UI on a `#F5F5F5` canvas, white cards with hairline `#E0E0E0` strokes, flat controls with 1px borders, and communication-blue accent `#0F6CBD`. The ttk styles are set once in `main._setup_style` (ttk `clam` theme used only as the rendering engine, with every token overridden); the header/nav live in `main._build_nav`, the Job Tracking and Cover Letter section cards are built by those tabs' `_card` helpers (Companies builds its sector cards inline in `_render`/`_make_company_card`), and palette/font/status-colour constants live in `app_core.py` / `job_tracker_tab.py`. Tk has no rounded corners, blur/acrylic or shadows, so Fluent's radii/elevation are suggested with layered fills and 1px strokes instead.
 - **Errors** from the core raise `RuntimeError` with user-facing messages (or `CsvFormatError` for bad application CSVs); tabs catch these and show dialogs — keep new failures in that style.

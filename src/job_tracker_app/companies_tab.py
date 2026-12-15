@@ -5,6 +5,11 @@ companies grouped by sector in collapsible sections of cards (name,
 IND-sponsor entity, KVK). The CSV holds no URLs: clicking a card opens
 ``https://www.google.com/search?q=<company> NL careers`` in a new
 browser tab (``webbrowser.open_new_tab``).
+
+``refresh()`` re-reads and re-renders only when the CSV changed on disk
+(mtime/size signature) or when forced (the Reload CSV button); sector
+cards are built lazily the first time a sector is expanded, so showing
+the tab and switching back to it stay cheap.
 """
 import tkinter as tk
 import tkinter.font as tkfont
@@ -14,14 +19,17 @@ from urllib.parse import quote_plus
 
 from .app_core import (
     ACCENT,
-    ACCENT_SOFT,
     APP_TITLE,
     ASSETS_DIR,
     BG,
     BORDER,
     COMPANIES_CSV_NAME,
+    FONT_FAMILY,
+    FONT_SEMIBOLD,
     MUTED,
     SURFACE,
+    SURFACE_ALT,
+    SURFACE_HOVER,
     TEXT,
     read_companies,
 )
@@ -30,37 +38,51 @@ class CompaniesTab(ttk.Frame):
     CARD_MIN_WIDTH = 260
 
     def __init__(self, parent, root):
-        super().__init__(parent, padding=12)
-        self.root = root
+        super().__init__(parent, padding=(20, 16))
         self.companies = []
         self._sector_open = {}   # sector -> bool (categories start collapsed)
-        self._card_frames = []   # (frame, columns_last) for resize relayout not needed; we use wrap grid
         self._sector_blocks = [] # list of dicts with refs for rebuild
         self._last_cols = None
+        self._wheel_bound = False
+        self._csv_signature = None  # (mtime_ns, size) of the CSV last rendered
 
         self._build_ui()
 
     def _build_ui(self):
+        # Fonts first: the title label below uses _title_font. Keeping the
+        # Font objects on self keeps them (and their Tk named fonts) alive.
+        self._title_font = tkfont.Font(family=FONT_SEMIBOLD, size=14)
+        self._name_font = tkfont.Font(family=FONT_SEMIBOLD, size=9)
+        self._sub_font = tkfont.Font(family=FONT_FAMILY, size=8)
+        self._sector_font = tkfont.Font(family=FONT_SEMIBOLD, size=10)
+
         top = tk.Frame(self, bg=BG)
         top.pack(fill="x")
 
-        tk.Label(top, text="Companies", font=self._title_font(), bg=BG, fg=TEXT).pack(side="left")
-        ttk.Button(top, text="Reload CSV", command=self.refresh).pack(side="left", padx=(12, 0))
+        tk.Label(top, text="Companies", font=self._title_font, bg=BG, fg=TEXT).pack(side="left")
+        ttk.Button(top, text="Reload CSV", command=lambda: self.refresh(force=True)).pack(side="left", padx=(12, 0))
         ttk.Button(top, text="Expand all", command=self.expand_all, style="Ghost.TButton").pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Collapse all", command=self.collapse_all, style="Ghost.TButton").pack(side="left", padx=(8, 0))
 
+        # Status/source on their own muted row so the long source path
+        # never crowds the title buttons or clips at the window edge.
+        meta = tk.Frame(self, bg=BG)
+        meta.pack(fill="x", pady=(6, 0))
         self.status_var = tk.StringVar()
-        tk.Label(top, textvariable=self.status_var, bg=BG, fg=MUTED).pack(side="left", padx=(12, 0))
+        tk.Label(meta, textvariable=self.status_var, bg=BG, fg=MUTED,
+                 font=(FONT_FAMILY, 9)).pack(side="left")
 
         self.path_var = tk.StringVar()
-        tk.Label(top, textvariable=self.path_var, bg=BG, fg=MUTED).pack(side="right")
+        tk.Label(meta, textvariable=self.path_var, bg=BG, fg=MUTED,
+                 font=(FONT_FAMILY, 8)).pack(side="right")
 
         tk.Label(
             self,
             text="Click a company to open a Google search for “<company> NL careers” in your browser.",
             bg=BG,
             fg=MUTED,
-        ).pack(anchor="w", pady=(6, 8))
+            font=(FONT_FAMILY, 9),
+        ).pack(anchor="w", pady=(8, 12))
 
         # Scrollable area
         container = ttk.Frame(self)
@@ -81,25 +103,6 @@ class CompaniesTab(ttk.Frame):
         self.canvas.bind("<Configure>", self._on_canvas_configure)
 
         # Mouse wheel scrolling (Windows/macOS/Linux) is bound only while this tab is shown.
-        self._wheel_bound = False
-
-        # Fonts
-        base = tkfont.nametofont("TkDefaultFont")
-        self.name_font = base.copy()
-        self.name_font.configure(weight="bold", size=max(base.cget("size"), 9))
-        self.sub_font = base.copy()
-        self.sub_font.configure(size=max(base.cget("size") - 1, 8))
-        self.sector_font = base.copy()
-        self.sector_font.configure(weight="bold", size=max(base.cget("size") + 1, 9))
-        self._name_font = self.name_font
-        self._sub_font = self.sub_font
-        self._sector_font = self.sector_font
-
-    def _title_font(self):
-        f = tkfont.nametofont("TkDefaultFont").copy()
-        f.configure(size=max(f.cget("size") + 2, 12), weight="bold")
-        self._title_font_ref = f
-        return f
 
     def _on_content_configure(self, _event=None):
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
@@ -145,16 +148,25 @@ class CompaniesTab(ttk.Frame):
     def _companies_csv_path(self):
         return ASSETS_DIR / COMPANIES_CSV_NAME
 
-    def refresh(self):
+    def refresh(self, force=False):
         path = self._companies_csv_path()
         self.path_var.set(f"Source: {path}")
+        try:
+            stat = path.stat()
+            signature = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            signature = None
+        if not force and signature is not None and signature == self._csv_signature:
+            return  # unchanged since last render: keep widgets (and scroll pos)
         try:
             self.companies = read_companies(path)
         except OSError as exc:
             self.companies = []
+            self._csv_signature = signature
             self.status_var.set(f"Could not read CSV: {exc}")
             self._render()
             return
+        self._csv_signature = signature
 
         if not path.exists():
             self.status_var.set(f"CSV not found in the assets folder: {COMPANIES_CSV_NAME}")
@@ -190,45 +202,62 @@ class CompaniesTab(ttk.Frame):
             is_open = self._sector_open.get(sector, False)
             self._sector_open.setdefault(sector, False)
 
-            block = ttk.Frame(self.content)
-            block.pack(fill="x", anchor="n", pady=(0, 8))
+            # Each sector is a white Fluent card; its header row is a subtle
+            # fill that darkens slightly on hover.
+            block = tk.Frame(
+                self.content, bg=SURFACE, relief="flat", bd=0,
+                highlightthickness=1, highlightbackground=BORDER, highlightcolor=BORDER,
+            )
+            block.pack(fill="x", anchor="n", pady=(0, 12))
 
-            header = tk.Frame(block, bg=ACCENT_SOFT, cursor="hand2", relief="groove", bd=2)
+            header = tk.Frame(block, bg=SURFACE_ALT, cursor="hand2", relief="flat", bd=0)
             header.pack(fill="x")
 
             arrow = "▼" if is_open else "▶"
             count = len(items)
             header_label = tk.Label(
                 header,
-                text=f"  {arrow}  {sector}  ({count})",
+                text=f"{arrow}   {sector}",
                 font=self._sector_font,
-                bg=ACCENT_SOFT,
-                fg=ACCENT,
+                bg=SURFACE_ALT,
+                fg=TEXT,
                 anchor="w",
-                padx=8,
-                pady=8,
+                padx=14,
+                pady=10,
                 cursor="hand2",
             )
-            header_label.pack(fill="x")
+            header_label.pack(side="left")
+            count_label = tk.Label(
+                header,
+                text=f"({count})",
+                font=(FONT_FAMILY, 9),
+                bg=SURFACE_ALT,
+                fg=MUTED,
+                anchor="w",
+                pady=10,
+                cursor="hand2",
+            )
+            count_label.pack(side="left", padx=(10, 14))
 
-            def _set_header_hover(h, l, color):
+            def _set_header_hover(h, labels, color):
                 h.configure(bg=color)
-                l.configure(bg=color)
+                for lbl in labels:
+                    lbl.configure(bg=color)
 
-            for w in (header, header_label):
-                w.bind("<Enter>", lambda e, h=header, l=header_label: _set_header_hover(h, l, "#D4D0C8"))
-                w.bind("<Leave>", lambda e, h=header, l=header_label: _set_header_hover(h, l, ACCENT_SOFT))
+            for w in (header, header_label, count_label):
+                w.bind("<Enter>", lambda e, h=header, ls=(header_label, count_label): _set_header_hover(h, ls, SURFACE_HOVER))
+                w.bind("<Leave>", lambda e, h=header, ls=(header_label, count_label): _set_header_hover(h, ls, SURFACE_ALT))
 
-            body = tk.Frame(block, bg=BG)
+            body = tk.Frame(block, bg=SURFACE, padx=8, pady=8)
             if is_open:
                 body.pack(fill="x")
 
             # Bind toggle
-            for w in (header, header_label):
+            for w in (header, header_label, count_label):
                 w.bind("<Button-1>", lambda e, s=sector: self._toggle_sector(s))
 
             # Cards grid
-            cards_frame = tk.Frame(body, bg=BG)
+            cards_frame = tk.Frame(body, bg=SURFACE)
             cards_frame.pack(fill="both", expand=True, anchor="nw")
 
             block_info = {
@@ -237,10 +266,13 @@ class CompaniesTab(ttk.Frame):
                 "cards_frame": cards_frame,
                 "items": items,
                 "header_label": header_label,
-                "is_open": is_open,
+                "populated": False,
             }
             self._sector_blocks.append(block_info)
-            self._populate_cards(block_info)
+            if is_open:
+                # Collapsed sectors get their cards built lazily on first
+                # expand instead of paying for every card widget up front.
+                self._populate_cards(block_info)
 
         # Ensure scroll region updates
         self.content.update_idletasks()
@@ -250,25 +282,27 @@ class CompaniesTab(ttk.Frame):
         self._on_canvas_configure(type("E", (), {"width": self.canvas.winfo_width() or 900})())
 
     def _populate_cards(self, block_info):
+        block_info["populated"] = True
         frame = block_info["cards_frame"]
         for child in frame.winfo_children():
             child.destroy()
 
         for item in block_info["items"]:
-            card = self._make_company_card(frame, item)
-            # placement done by _relayout_cards
-            card._company_item = item  # noqa: SLF001 (internal convenience)
-        # actual grid placement happens in _relayout_cards
+            self._make_company_card(frame, item)
+        # Grid placement happens in _relayout_cards.
 
     def _make_company_card(self, parent, item):
         # A clickable "cell" with name and subtext
         card = tk.Frame(
             parent,
             bg=SURFACE,
-            relief="groove",
-            bd=2,
-            padx=12,
-            pady=10,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=BORDER,
+            padx=14,
+            pady=12,
             cursor="hand2",
         )
 
@@ -314,8 +348,10 @@ class CompaniesTab(ttk.Frame):
         return card
 
     def _on_card_enter(self, card, name_lbl, sub_lbl):
+        # Fluent card hover: subtle fill plus an accent stroke.
         for widget in (card, name_lbl, sub_lbl):
-            widget.configure(bg="#FFFFFF")
+            widget.configure(bg=SURFACE_HOVER)
+        card.configure(highlightbackground=ACCENT, highlightcolor=ACCENT)
 
     def _on_card_leave(self, card, name_lbl, sub_lbl):
         # Only leave if pointer really left the card area
@@ -329,6 +365,7 @@ class CompaniesTab(ttk.Frame):
                 return
         for widget in (card, name_lbl, sub_lbl):
             widget.configure(bg=SURFACE)
+        card.configure(highlightbackground=BORDER, highlightcolor=BORDER)
 
     def _relayout_cards(self):
         cols = self._last_cols or max(1, (self.canvas.winfo_width() or 900) // self.CARD_MIN_WIDTH)
@@ -347,7 +384,7 @@ class CompaniesTab(ttk.Frame):
                     pass
             for i, card in enumerate(cards):
                 r, c = divmod(i, cols)
-                card.grid(row=r, column=c, sticky="nsew", padx=4, pady=4)
+                card.grid(row=r, column=c, sticky="nsew", padx=6, pady=6)
 
     def _toggle_sector(self, sector):
         is_open = not self._sector_open.get(sector, False)
@@ -371,13 +408,14 @@ class CompaniesTab(ttk.Frame):
         for block in self._sector_blocks:
             if block["sector"] != sector:
                 continue
-            block["is_open"] = is_open
             arrow = "▼" if is_open else "▶"
-            count = len(block["items"])
-            block["header_label"].configure(text=f"  {arrow}  {sector}  ({count})")
+            block["header_label"].configure(text=f"{arrow}   {sector}")
 
             body = block["body"]
             if is_open:
+                if not block["populated"]:
+                    self._populate_cards(block)
+                    self._relayout_cards()
                 if not body.winfo_manager():
                     body.pack(fill="x")
                     body.configure(height=1)
