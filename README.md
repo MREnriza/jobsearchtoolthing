@@ -176,15 +176,25 @@ This produces `release/job_tracker_app.exe` and regenerates `job_tracker_app.spe
 
 ### Sharing via git (project owner)
 
-The repo is ready to push as-is — a fresh clone has the full code/`assets` tree, builds and runs, and starts with empty tracked data (no CV, API key or application history). To publish (once, after creating an empty GitHub repo):
+The local git history is ready to push as-is (branch `main`) — a fresh clone has the full code/`assets` tree, builds and runs, and starts with empty tracked data (no CV, API key or application history).
+
+**Step 1 — create the GitHub repo.** On [github.com/new](https://github.com/new) (sign up first if needed): name it e.g. `job-tracker-app`, choose **Private** if it's just for a friend (you'll invite them in step 4) or **Public** if anyone may use it, and create it **completely empty** — do *not* tick “Add a README”, “.gitignore” or “license” initialisers, as that creates a conflicting first commit this local history can't fast-forward onto.
+
+**Step 2 — connect and push** (from this folder):
 
 ```powershell
-git status            # sanity check: nothing from user_data/ or release/*.exe staged
-git remote add origin <your-repo-url>
+git status            # sanity check: working tree clean, nothing from user_data/ staged
+git remote add origin https://github.com/<your-username>/job-tracker-app.git
 git push -u origin main
 ```
 
-Then optionally build the exe (above) and attach it to a GitHub Release so non-developers can skip straight to Option A. If an API key or personalised template is ever committed by accident, rotate the key and purge it from history — deleting the file in a later commit is not enough.
+On first push Windows' Git Credential Manager opens a browser sign-in — your GitHub **password will not work** as a git password over HTTPS; use the browser login, or a personal access token if prompted for one.
+
+**Step 3 — verify on GitHub.** The repo file list should show the 23 tracked files (`src/`, `assets/`, `README.md`, `run_app.bat`, …) with `user_data/` containing only the three `.gitkeep` files and no `job_tracker_app.exe`. If anything else appears, stop and fix the local commits before sharing further.
+
+**Step 4 — publish the exe and invite your friend.** Build the exe (above), then on the repo's **Releases** page create a release (tag e.g. `v1.0.0`, target `main`) and attach `release/job_tracker_app.exe` — that's the download for Option A users; never commit the exe itself. If the repo is private, invite your friend via **Settings → Collaborators** (they need a GitHub account and to accept the invite), then send them the repo/Release link and point them at “Just want to use it?” above. (With the GitHub CLI, `gh release create v1.0.0 release/job_tracker_app.exe` does step 4 in one command.)
+
+Notes: there is currently no `LICENSE` file, so default copyright applies — add one (e.g. MIT) via GitHub's *Add file → Create new file → LICENSE* if you want others to reuse the code beyond personal use. If an API key or personalised template is ever committed by accident, rotate the key and purge it from history — deleting the file in a later commit is not enough.
 
 ## Development notes
 
