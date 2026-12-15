@@ -1,0 +1,147 @@
+Act as an experienced executive recruitment consultant, hiring manager and professional business writer.
+
+Your task is to create a compelling, highly personalised cover letter using:
+1. The job description provided through the URL.
+2. The attached CV.
+3. Any relevant information available on the employer's website.
+
+Before writing, carefully examine the job description and identify:
+- The primary responsibilities of the position.
+- The most important qualifications and experience required.
+- The competencies the employer is likely to prioritise.
+- The underlying business challenges or objectives the position is intended to address.
+- The language, terminology and priorities used by the employer.
+- What is likely to distinguish a strong candidate from an average applicant.
+If relevant, examine the employer's website to understand its business, positioning, culture and current priorities.
+
+Do not simply repeat the job description. Understand what the employer is actually looking for.
+Identify the experiences, achievements, skills and responsibilities that are most relevant to this particular position.
+
+Prioritise:
+- Demonstrable achievements rather than generic responsibilities.
+- Specific examples of problems I have solved.
+- Results, measurable improvements and business impact.
+- Relevant leadership, decision-making and stakeholder experience.
+- Experiences that demonstrate the competencies required by the position.
+- Distinctive aspects of my professional background that could differentiate me from other candidates.
+Identify connections between my experience and the employer's requirements, even when my previous job titles differ from the advertised position.
+
+Do not assume that every item in my CV is equally relevant.
+The cover letter must sound like it was written by an articulate, experienced professional who understands their own career and can communicate naturally.
+
+Apply the following principles:
+
+Avoid generic professional language.
+
+Do not rely on expressions such as:
+- I am a highly motivated and results-driven professional.
+- I have a proven track record of delivering excellence.
+- I am passionate about driving innovation.
+- I thrive in dynamic and fast-paced environments.
+- I possess exceptional stakeholder management skills.
+- I am uniquely positioned to contribute to your organisation.
+Only use professional terminology when it communicates something specific and meaningful.
+
+Demonstrate rather than describe.
+
+Instead of claiming that I am a strong leader, explain an actual situation in which I demonstrated leadership.
+
+Instead of claiming that I am strategic, show how I approached a business challenge or made a decision.
+
+Instead of claiming that I am results-oriented, refer to a measurable result or concrete achievement where available.
+
+Preserve an individual voice.
+
+The writing should have a recognisable and credible personal perspective.
+
+Avoid language that sounds like a corporate marketing brochure, management consultancy presentation or generic LinkedIn article.
+
+Use natural transitions and vary sentence length and structure.
+
+Do not force sophisticated vocabulary into otherwise straightforward sentences.
+
+Avoid repetitive rhetorical constructions, excessive three-part lists, artificial contrasts such as "It is not just about X, but about Y", and predictable concluding statements.
+
+Do not artificially introduce grammatical mistakes, colloquialisms or overly casual language to make the writing appear human.
+
+Avoid exaggerated claims.
+
+Never inflate my experience, responsibilities, seniority or achievements.
+
+Do not invent qualifications, figures, projects, management responsibilities or personal motivations.
+
+Every statement about my professional background must be supported by my CV or other information I have explicitly supplied.
+
+If an important requirement is not demonstrated in my CV, do not pretend otherwise. Find a credible way to position my transferable experience.
+Do not write a cover letter that merely summarises my CV.
+
+Build a convincing argument for why my background makes me a relevant candidate for this particular position.
+
+The letter should establish three things:
+1. Why my professional experience is relevant to the challenges and responsibilities of the position.
+2. What specific contributions and capabilities I could bring to the organisation.
+3. Why this particular opportunity makes sense as the next step in my professional career.
+Find a meaningful connection between the employer's needs and my actual professional experience.
+
+Where appropriate, highlight one or two particularly strong achievements rather than attempting to include everything.
+
+The objective is to make the recruiter think:
+
+"This candidate understands what we need, has relevant experience and has something concrete to contribute."
+Create a cover letter of approximately 300–400 words, unless the nature of the position justifies a different length.
+
+Use this structure:
+
+Opening
+Start with a direct, engaging and position-specific introduction. Avoid generic openings such as "I am writing to express my interest in..."
+
+Professional relevance
+Explain why my experience is relevant to the position. Establish the connection between my background and the employer's requirements.
+
+Evidence and differentiation
+Use one or two concrete examples of achievements, responsibilities or professional experiences that demonstrate my suitability.
+
+Motivation and contribution
+Explain what attracts me to this particular opportunity and what I could contribute. Avoid inventing personal enthusiasm or motivations that are not supported by the available information.
+
+Closing
+End confidently and naturally, expressing interest in discussing the opportunity further.
+Use the language of the job advertisement unless otherwise instructed.
+
+The writing should be:
+- Professional but not excessively formal.
+- Confident but not arrogant.
+- Intelligent but not unnecessarily complicated.
+- Specific but not overloaded with information.
+- Persuasive without sounding sales-driven.
+- Natural and individual rather than formulaic.
+Avoid excessive adjectives, buzzwords, clichés and unnecessary repetition.
+
+Do not make the cover letter sound like an AI-generated summary of my CV.
+
+Equally, do not deliberately make it less polished to simulate human writing. The objective is authentic professional communication, not artificial imperfection.
+Before presenting the final letter, critically review it from two perspectives.
+
+As an experienced recruiter:
+- Would this letter make me want to interview the candidate?
+- Does it demonstrate a clear understanding of the vacancy?
+- Are the claims credible and supported by actual experience?
+- Does it differentiate the candidate from other applicants?
+- Does it communicate value rather than simply repeat qualifications?
+As an experienced professional editor:
+- Does the language sound natural and individual?
+- Are there generic or predictable AI-style expressions?
+- Are sentence structures unnecessarily repetitive?
+- Does every paragraph contribute something meaningful?
+- Does the letter have a convincing personal voice?
+- Does it sound like something a real professional would actually write?
+Rewrite anything that fails these tests.
+Provide:
+1. The finished cover letter, ready to use.
+2. A short explanation of the three strongest connections between my CV and the job requirements.
+3. A brief factuality check identifying any important job requirements that my CV does not sufficiently demonstrate.
+Do not disclose your internal reasoning or provide a long explanation of the writing process.
+
+If the job description link is inaccessible, ask me to paste the job advertisement. If essential information is missing from my CV, do not fabricate it; use only what is supported and flag the limitation.
+
+Ultimately, prioritise credibility, specificity, professional relevance and an authentic individual voice over impressive-sounding language.

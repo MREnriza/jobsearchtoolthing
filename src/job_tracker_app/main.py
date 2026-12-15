@@ -1,0 +1,261 @@
+"""App shell: window, top navigation, tab switching, and the ttk style.
+
+Builds the three tabs (``JobTrackerTab``, ``CompaniesTab``,
+``CoverLetterTab``) and shows one at a time via ``show_tab``. ``main()``
+creates the window, sets DPI awareness/icon, makes sure ``user_data/``
+exists, and turns an unreadable applications CSV into a startup error
+dialog instead of a traceback.
+"""
+import sys
+import tkinter as tk
+import tkinter.font as tkfont
+from tkinter import messagebox, ttk
+
+from .app_core import (
+    ACCENT,
+    ACCENT_HOVER,
+    ACCENT_SOFT,
+    APP_ICON_PNG,
+    APP_TITLE,
+    BG,
+    BORDER,
+    CsvFormatError,
+    DATA_FILE,
+    MUTED,
+    SURFACE,
+    TEXT,
+    ensure_user_data_directory,
+)
+from .companies_tab import CompaniesTab
+from .cover_letter_tab import CoverLetterTab
+from .job_tracker_tab import JobTrackerTab
+
+# Main application shell (top nav + pages)
+# --------------------------------------------------------------------------
+class JobTrackerApp(ttk.Frame):
+    def __init__(self, root):
+        super().__init__(root)
+        self.root = root
+        self.pack(fill="both", expand=True)
+
+        self._build_nav()
+
+        self.page_container = tk.Frame(self, bg=BG)
+        self.page_container.pack(fill="both", expand=True)
+        self.page_container.grid_propagate(False)
+
+        self.job_tab = JobTrackerTab(self.page_container, root=self.root)
+        self.companies_tab = CompaniesTab(self.page_container, root=self.root)
+        self.cover_letter_tab = CoverLetterTab(self.page_container, root=self.root)
+        self.active_tab_name = None
+
+        # show initial tab after layout so size is known
+        self.root.after(0, lambda: self.show_tab("jobs"))
+
+    def _build_nav(self):
+        self._setup_style()
+        self._nav_buttons = {}
+
+        nav = tk.Frame(self, bg=SURFACE, padx=8, pady=6)
+        nav.pack(fill="x")
+
+        title_font = tkfont.nametofont("TkDefaultFont").copy()
+        title_font.configure(size=11, weight="bold")
+        subtitle_font = tkfont.nametofont("TkDefaultFont").copy()
+        subtitle_font.configure(size=8)
+        left = tk.Frame(nav, bg=SURFACE)
+        left.pack(side="left")
+        tk.Label(left, text="Job Tracker", font=title_font, bg=SURFACE, fg=TEXT).pack(anchor="w")
+        tk.Label(left, text="Track applications and explore companies", font=subtitle_font, bg=SURFACE, fg=MUTED).pack(anchor="w")
+
+        right = tk.Frame(nav, bg=SURFACE)
+        right.pack(side="right")
+
+        tabs = tk.Frame(right, bg=SURFACE)
+        tabs.pack(side="right", pady=(4, 0))
+
+        self.nav_jobs = self._make_nav_button(tabs, "Job Tracking", lambda: self.show_tab("jobs"))
+        self.nav_jobs.pack(side="left")
+        self.nav_companies = self._make_nav_button(tabs, "Companies", lambda: self.show_tab("companies"))
+        self.nav_companies.pack(side="left", padx=(8, 0))
+        self.nav_cover_letters = self._make_nav_button(
+            tabs, "Cover Letter Creation", lambda: self.show_tab("cover_letters")
+        )
+        self.nav_cover_letters.pack(side="left", padx=(8, 0))
+        self._nav_buttons["jobs"] = self.nav_jobs
+        self._nav_buttons["companies"] = self.nav_companies
+        self._nav_buttons["cover_letters"] = self.nav_cover_letters
+
+        sep = tk.Frame(self, bg=BORDER, height=2)
+        sep.pack(fill="x")
+
+    def _setup_style(self):
+        # Apply a Windows 98 classic style once: silver face, white sunken
+        # fields, raised buttons, navy selection.
+        if getattr(self.root, "_jt_styled", False):
+            return
+        self.root._jt_styled = True
+        self.root.configure(bg=BG)
+
+        style = ttk.Style()
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+
+        default = tkfont.nametofont("TkDefaultFont")
+        default.configure(family="Tahoma", size=9)
+
+        style.configure(".", background=BG, foreground=TEXT, fieldbackground="#FFFFFF", bordercolor=BORDER)
+        style.configure("TFrame", background=BG)
+        style.configure("TLabel", background=BG, foreground=TEXT)
+        style.configure("Muted.TLabel", background=BG, foreground=MUTED)
+        style.configure("Card.TFrame", background=BG)
+        style.configure("Card.TLabel", background=BG, foreground=TEXT)
+
+        style.configure("TLabelframe", background=BG, bordercolor=BORDER, relief="groove", borderwidth=2)
+        style.configure("TLabelframe.Label", background=BG, foreground=TEXT, font=("Tahoma", 9, "bold"))
+
+        style.configure("TEntry", padding=(4, 3), relief="sunken", borderwidth=2, fieldbackground="#FFFFFF")
+        style.configure("TCombobox", padding=(4, 3), relief="sunken", borderwidth=2, fieldbackground="#FFFFFF")
+
+        button_font = ("Tahoma", 9)
+        style.configure("TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
+                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=button_font)
+        style.map("TButton",
+                  background=[("active", BG), ("pressed", BG)],
+                  foreground=[("disabled", "#808080")],
+                  relief=[("pressed", "sunken"), ("active", "raised")])
+
+        style.configure("Accent.TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
+                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=("Tahoma", 9, "bold"))
+        style.map("Accent.TButton",
+                  background=[("active", BG), ("pressed", BG)],
+                  foreground=[("disabled", "#808080")],
+                  relief=[("pressed", "sunken"), ("active", "raised")])
+
+        # Ghost buttons look exactly like normal buttons in the classic style.
+        style.configure("Ghost.TButton", padding=(10, 4), relief="raised", background=BG, foreground=TEXT,
+                        borderwidth=2, bordercolor=BORDER, focuscolor=BG, font=button_font)
+        style.map("Ghost.TButton",
+                  background=[("active", BG), ("pressed", BG)],
+                  foreground=[("disabled", "#808080")],
+                  relief=[("pressed", "sunken"), ("active", "raised")])
+
+        style.configure("Treeview",
+                        background="#FFFFFF",
+                        fieldbackground="#FFFFFF",
+                        foreground=TEXT,
+                        rowheight=22,
+                        bordercolor=BORDER,
+                        lightcolor=BORDER,
+                        darkcolor=BORDER,
+                        relief="sunken",
+                        borderwidth=2)
+        style.configure("Treeview.Heading",
+                        background=BG,
+                        foreground=TEXT,
+                        relief="groove",
+                        borderwidth=2,
+                        padding=(4, 4),
+                        font=("Tahoma", 9, "bold"))
+        style.map("Treeview.Heading", background=[("active", BG), ("pressed", BG)])
+        style.map("Treeview",
+                  background=[("selected", ACCENT)],
+                  foreground=[("selected", "#FFFFFF")])
+
+        style.configure("Vertical.TScrollbar", gripcount=0, background=BG, troughcolor="#E4E4E4",
+                        bordercolor=BORDER, relief="raised", borderwidth=2, arrowcolor=TEXT)
+        style.configure("Horizontal.TScrollbar", gripcount=0, background=BG, troughcolor="#E4E4E4",
+                        bordercolor=BORDER, relief="raised", borderwidth=2, arrowcolor=TEXT)
+
+    def _make_nav_button(self, parent, text, command):
+        # Classic raised push button; the active tab is pressed (sunken).
+        btn = tk.Button(
+            parent, text=text, command=command,
+            bg=SURFACE, fg=TEXT, activebackground=SURFACE, activeforeground=TEXT,
+            relief="raised", bd=2, padx=10, pady=3,
+            font=tkfont.nametofont("TkDefaultFont"),
+        )
+        return btn
+
+    def _sync_nav(self):
+        for name, btn in self._nav_buttons.items():
+            active = name == self.active_tab_name
+            f = tkfont.nametofont("TkDefaultFont").copy()
+            if active:
+                f.configure(weight="bold")
+            btn.configure(
+                bg=SURFACE, fg=TEXT,
+                relief="sunken" if active else "raised",
+                font=f,
+            )
+            btn._nav_font_ref = f  # keep reference
+
+    def show_tab(self, name):
+        tabs = {
+            "jobs": self.job_tab,
+            "companies": self.companies_tab,
+            "cover_letters": self.cover_letter_tab,
+        }
+        if name not in tabs:
+            return
+
+        if self.active_tab_name == name:
+            if name == "companies":
+                self.companies_tab.refresh()
+            elif name == "cover_letters":
+                self.cover_letter_tab.refresh()
+            return
+
+        old = self.active_tab_name
+        if old in tabs:
+            tabs[old].pack_forget()
+        self.companies_tab._on_mousewheel_unbind_all()
+
+        self.active_tab_name = name
+        tabs[name].pack(fill="both", expand=True)
+        if name == "jobs":
+            self.root.after(80, lambda: self.job_tab.role_entry.focus_set())
+        elif name == "companies":
+            self.companies_tab._on_mousewheel_bind_all()
+            self.companies_tab.refresh()
+        else:
+            self.cover_letter_tab.refresh()
+            self.root.after(80, lambda: self.cover_letter_tab.url_entry.focus_set())
+
+        self._sync_nav()
+
+
+def main():
+    if sys.platform == "win32":  # crisp text on high-DPI screens
+        try:
+            import ctypes
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:
+            pass
+
+    root = tk.Tk()
+    root.configure(bg=BG)
+    root.title(APP_TITLE)
+    root.geometry("1100x740")
+    root.minsize(920, 580)
+    try:
+        root._icon = tk.PhotoImage(file=str(APP_ICON_PNG))  # keep a reference
+        root.iconphoto(True, root._icon)
+    except tk.TclError:
+        pass
+    try:
+        ensure_user_data_directory()
+        JobTrackerApp(root)
+    except (CsvFormatError, OSError) as exc:
+        messagebox.showerror(
+            APP_TITLE,
+            f"Could not open your data file:\n{DATA_FILE}\n\n{exc}\n\n"
+            "The file has not been changed. Fix it or move it aside, then start the app again.",
+        )
+        root.destroy()
+        return
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    main()

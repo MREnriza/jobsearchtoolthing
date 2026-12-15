@@ -1,0 +1,180 @@
+# Job Tracker
+
+A Windows desktop app (Python + Tkinter, Windows 98-style theme) with three tabs:
+
+| Tab | Job | Main file |
+|---|---|---|
+| **Job Tracking** | Record, edit, filter and import job applications. Stored in a local CSV. | `src/job_tracker_app/job_tracker_tab.py` |
+| **Companies** | Browse NL tech / foodtech / fintech companies by sector. Clicking a card opens a Google search for that company's careers page in a **new browser tab**. | `src/job_tracker_app/companies_tab.py` |
+| **Cover Letter Creation** | Paste a job-posting URL; the app reads the posting and your CV, asks an AI to write a tailored letter, and fills it into a Word template. | `src/job_tracker_app/cover_letter_tab.py` |
+
+Shared logic (paths, CSV handling, HTTP, AI, DOCX generation) lives in `src/job_tracker_app/app_core.py`. The app shell (top nav + styling) is in `main.py`. There are no tests.
+
+## Just want to use it? (no development)
+
+You need Windows 10/11. There is **no installer and nothing to uninstall** — the app is a single exe or a folder, and all your data lives in a `user_data` folder it creates on first run. Delete that folder to wipe your data; copy it to back up.
+
+### Option A — the executable (easiest)
+
+1. Get `job_tracker_app.exe`: download it from this repo's **Releases** page if one is attached, otherwise build it yourself with the 3 commands under [Build the executable](#build-the-executable) (the exe is deliberately not committed to git — it's a ~72 MB binary).
+2. Put the exe in a folder you plan to keep, e.g. `Desktop\JobTracker\job_tracker_app.exe`, and double-click it. **Keep the exe in the same place afterwards:** on first run it creates `user_data` next to itself (or in the parent folder if the exe sits in a folder called `release`). Moving the exe later makes it start with a fresh, empty `user_data`.
+3. Windows SmartScreen may warn about an unknown publisher (the exe is unsigned): click **More info → Run anyway**.
+
+### Option B — run from source (no build)
+
+1. Install **Python 3.11 or newer** from [python.org](https://www.python.org/downloads/) and tick **"Add python.exe to PATH"** during setup.
+2. Get the code: download the repo ZIP (green **Code** button on GitHub) and extract it anywhere, or `git clone <repo-url>`.
+3. Double-click **`run_app.bat`** in the extracted folder. The first run creates a `.venv` folder, installs the single dependency (PyMuPDF, needs internet), then starts the app. Later runs just start it.
+
+> Customising note (exe users): the exe bundles its copy of `assets/` (Word template, company list, AI prompt) at build time. Edit those files *before* building, or use Option B, for your changes to take effect — the exe does not re-read the `assets` folder on disk. From source, edits apply immediately (`Reload CSV` on the Companies tab).
+
+### First run & the three tabs
+
+- **Job Tracking** — fill in Job Role, Company and Country, press **Submit** (status/date are automatic). Double-click any cell to edit it (Enter saves, Esc cancels), click headers to sort, use the filters to search, and **Import CSV…** to load a spreadsheet (the dialog explains the format and can save a sample template). Everything saves instantly to `user_data/job_tracker.csv`.
+- **Companies** — expand a sector, then click a company card. That opens a Google search for `"<company> NL careers"` in a **new browser tab**.
+- **Cover Letter Creation** — one-time setup: (1) click **Open AI settings**, paste your own API key into `user_data/ai_settings.json` (default provider is Groq — create a free key with the provider and paste it after `"api_key":`; keep this file private, it's your credential); (2) import exactly **one** CV PDF via **Import CV PDF** (it must contain selectable text — scanned/image PDFs can't be read) — or open `assets/templatecoverletter.docx` in Word and replace the `[Your Name]` / `[your.email@example.com]` / `[Your Phone Number]` / `[City, Country]` placeholders with your own details and save; (3) paste a public job-posting URL and press **Generate cover letter**. Letters land in `user_data/cover letters/` — **read and edit them before sending**; the AI can make mistakes. Generate stays greyed-out until the CV, API key and URL are all in place.
+
+Cover-letter generation sends your CV text and the posting to the AI provider you configured (and Companies searches go to Google); tracking data itself never leaves your PC.
+
+### Troubleshooting
+
+- **"Missing template/prompt/company CSV" errors (exe):** you moved/renamed the exe in a way that lost its bundle — re-download or rebuild it.
+- **Generate button disabled:** check the status card — exactly one CV PDF in `user_data/userCV/`, a real key in `ai_settings.json`, and a non-empty URL.
+- **Posting URL fails:** some sites need login or block bots; use the public careers-page URL. Workday links are handled specially.
+- **My data disappeared:** `user_data` is created relative to the exe's location (see Option A) — your old data is in the previous location's `user_data` folder.
+
+## Quick start (developers)
+
+```powershell
+py -m pip install -r requirements.txt   # PyMuPDF only; everything else is stdlib
+$env:PYTHONPATH = (Resolve-Path .\src).Path
+py -m job_tracker_app
+```
+
+On first run the app creates `user_data/` (plus `ai_settings.json` when the Cover Letter tab is used). To generate a cover letter you also need: exactly **one** CV PDF in `user_data/userCV/` and an API key in `user_data/ai_settings.json` (see [Cover letters](#3-cover-letter-creation)).
+
+## Project layout
+
+```text
+src/job_tracker_app/
+  __main__.py        Entry point: python -m job_tracker_app -> main.main()
+  main.py            App shell: window, top nav, tab switching, ttk style
+  app_core.py        Non-GUI core: paths, CSV/dates, company index data,
+                     posting/CV reading, AI call, DOCX writing, autocomplete ranking
+  job_tracker_tab.py Component 1: Job Tracking tab (+ autocomplete entry, import dialog)
+  companies_tab.py   Component 2: Companies tab (sector accordions + cards)
+  cover_letter_tab.py Component 3: Cover Letter tab (CV check, URL, background generation)
+assets/              Shipped read-only data: icons, company CSV, AI prompt, DOCX template
+user_data/           Local, private: your applications CSV, CV, AI settings, generated letters
+                     (.gitkeep placeholders are tracked so the folder structure exists in a clone;
+                     everything else in here is git-ignored — never commit it, see below)
+release/             Built job_tracker_app.exe (exe git-ignored, distributed via GitHub Releases;
+                     .gitkeep tracked so the folder exists in a clone)
+build/               PyInstaller intermediates (git-ignored)
+run_app.bat          Double-click launcher for end users: venv + deps + run from source
+requirements.txt     Runtime deps (PyMuPDF)
+requirements-build.txt  Runtime + PyInstaller
+job_tracker_app.spec PyInstaller spec (tracked), regenerated by the build command below
+.gitignore           Keeps user_data/, the exe and build output out of git — do not weaken it
+```
+
+Paths are resolved in `app_core.py`: from source, the project root is two levels above `app_core.py`. When frozen, `assets/` is read from PyInstaller's `_MEIPASS` bundle (so exe users don't need the `assets/` folder), while `user_data/` is created relative to the exe — in the parent of `release/` when the exe sits there, otherwise next to the exe.
+
+## 1. Job Tracking
+
+File: `job_tracker_tab.py`; data helpers in `app_core.py` (`read_applications` / `write_applications`).
+
+**Data.** Applications live in `user_data/job_tracker.csv` with columns `Job Role, Company, Country, Status, Date Applied` (`role, company, country, status, date`). Every change is saved immediately and atomically (temp file + replace, UTF-8-BOM so Excel reads accents correctly). If the file exists but lacks the required `Job Role`/`Company` headers, startup shows an error and exits without touching the file.
+
+**Adding.** Role, company and country are all required; status defaults to `Applied` and the date to now (`YYYY-MM-DD HH:MM:SS`). Company/country fields autocomplete from earlier entries (countries also from a built-in list, with aliases like "usa" → "United States"); typed values are normalised to the previously used spelling so capitalisation doesn't create duplicates.
+
+**Table.** Colour-coded rows by status (Applied = pale yellow, Interviewing = blue, Offer = gold, Accepted = green, Rejected = pink, Withdrawn = grey italic; unknown free-text statuses fall back to alternating row shading). Click a header to sort (dates newest-first by default). Double-click a cell to edit inline — Enter/focus-out saves, Esc cancels; empty values are rejected and dates must parse. Delete removes the selection (Del/Backspace work too) after confirmation.
+
+**Filtering.** Case-insensitive substring filters per column plus a search-all box and a status dropdown (`All` + the default statuses + any custom ones seen in the data). `Ctrl+F` focuses search.
+
+**Import CSV.** The import dialog explains the format and can save a sample template. Headers are matched fuzzily (case/ punctuation ignored, aliases like `Employer`/`Position` accepted), comma/semicolon/tab delimiters and UTF-8/Excel encodings are handled, and missing country/status/date get sensible defaults (blank country is flagged so you can fill it in). *Append* mode skips exact duplicates (same role + company + date); *Replace* mode backs up the current file to `job_tracker_backup_<timestamp>.csv` first. Bad dates are imported unchanged and reported.
+
+## 2. Companies
+
+File: `companies_tab.py`; data from `assets/NL_tech_foodtech_fintech_career_pages.csv` via `app_core.read_companies()`.
+
+The CSV has columns `Company, Sector, Entity in IND sponsor list, KVK` (header aliases and `,`/`;`/tab delimiters are tolerated; rows without a company are skipped). The tab groups companies by sector into collapsible sections (collapsed by default, remembered only for the session), laid out as a responsive card grid that reflows with the window width. Each card shows the company name plus its IND-sponsor entity and KVK number. `Reload CSV` re-reads the file; `Expand all` / `Collapse all` toggle sections.
+
+**Clicking a card does not open a stored URL** (the CSV has none) — it calls `webbrowser.open_new_tab()` with a Google search for `"<company> NL careers"` in your default browser. Mouse-wheel scrolling is bound globally only while this tab is active.
+
+To add companies, edit the CSV in `assets/` (keep the header row) and click `Reload CSV` — no code change needed. (When running the built exe instead of source, the exe uses its bundled copy of the CSV, so rebuild the exe for edits to appear.)
+
+## 3. Cover Letter Creation
+
+Files: `cover_letter_tab.py` (UI) and the pipeline in `app_core.py` (`generate_cover_letter_docx`).
+
+**Prerequisites** — the Generate button stays disabled until all three hold:
+
+1. Exactly one PDF in `user_data/userCV/` (the tab watches this folder every 2 s; import via the tab or copy a file in — scanned/image PDFs without selectable text are rejected).
+2. A real API key in `user_data/ai_settings.json` (below).
+3. A non-empty job-posting URL.
+
+**Pipeline** (runs on a background thread so the UI stays responsive; progress is shown in the status card):
+
+1. `extract_pdf_text()` reads the CV with PyMuPDF (first 12,000 chars).
+2. `fetch_job_posting()` reads the posting: Workday URLs are converted to Workday's public CXS JSON endpoint; other URLs are fetched as HTML and stripped to text, then up to two linked employer-site pages (about/careers/company) are appended as context. Browser-like headers, retries with backoff, 2 MB cap, 12,000-char cap.
+3. `assets/cover letter prompt.txt` + CV + posting are sent to an OpenAI-compatible `/chat/completions` endpoint (`call_ai_for_letter`). With `"model": "auto"` the best available text model is picked from the provider's `/models` list (cached 10 min; preferred list and scoring in `app_core`, fallback `openai/gpt-oss-120b`). The AI must return JSON (`company_name`, `recipient_name/type`, `body`, `strongest_connections`, `factuality_check`); the body is cleaned so it contains no salutation/sign-off.
+4. `write_filled_docx()` fills `assets/templatecoverletter.docx`: it replaces the paragraphs containing `[Date in…`, `[Company/Hirer Name]` and `[Body here]` in `word/document.xml` (matching visible text, since Word splits placeholders across runs), cloning paragraph/run formatting and copying every other part unchanged. The salutation is built locally (`cover_salutation`) — e.g. `Dear ASML Hiring Team,` — to avoid doubling like "Recruitment Team Hiring Team".
+5. Output is written atomically to `user_data/cover letters/<Company>_Cover_Letter_<YYYY-MM-DD_HHMMSS>.docx`, then offered via *Open file* / *Open folder location*.
+
+The shipped template is intentionally generic (`[Your Name]`, `[your.email@example.com]`, `[Your Phone Number]`, `[City, Country]`): open it in Word/LibreOffice, replace those placeholders with your own details, and save before generating letters. Do not commit your personalised version (see [Local data](#local-data--do-not-commit)).
+
+**AI settings** (`user_data/ai_settings.json`, created with defaults on first use — never commit your key):
+
+```json
+{
+  "provider": "groq",
+  "base_url": "https://api.groq.com/openai/v1",
+  "model": "auto",
+  "api_key": ""
+}
+```
+
+Any OpenAI-compatible provider works: change `base_url`/`model`/`api_key`. `provider` is currently informational only.
+
+## Build the executable
+
+```powershell
+py -m pip install -r requirements-build.txt
+pyinstaller --noconfirm --clean --onefile --windowed --icon=assets\job_tracker_icon.ico --name job_tracker_app --paths src --add-data "assets;assets" --distpath release --workpath build\pyinstaller --specpath . src\job_tracker_app\__main__.py
+```
+
+This produces `release/job_tracker_app.exe` and regenerates `job_tracker_app.spec`. The exe bundles `assets/` (see [Project layout](#project-layout)) and creates `user_data/` next to the project on first run. The exe itself is **not committed to git** (see `.gitignore`): attach `release/job_tracker_app.exe` to a GitHub Release so users can download it without building, e.g. `gh release create v1.0 release/job_tracker_app.exe`.
+
+## Local data — do not commit
+
+`.gitignore` excludes everything in `user_data/` except `.gitkeep` placeholders, plus `release/*.exe`, `build/` and `dist/`. Before pushing, run `git status` and confirm no `user_data/` file, CV, letter or exe is staged — never `git add -f` past these rules. `user_data/` contains personal data and secrets:
+
+| Path | What it is |
+|---|---|
+| `user_data/job_tracker.csv` | Your tracked applications (Component 1) |
+| `user_data/userCV/*.pdf` | Your CV — exactly one PDF is used |
+| `user_data/ai_settings.json` | AI provider + API key |
+| `user_data/cover letters/*.docx` | Generated cover letters |
+| `assets/NL_tech_foodtech_fintech_career_pages.csv` | Company index source (Component 2) |
+| `assets/cover letter prompt.txt` | System prompt for cover-letter generation |
+| `assets/templatecoverletter.docx` | Word template with the three `[…]` markers above |
+
+### Sharing via git (project owner)
+
+The repo is ready to push as-is — a fresh clone has the full code/`assets` tree, builds and runs, and starts with empty tracked data (no CV, API key or application history). To publish (once, after creating an empty GitHub repo):
+
+```powershell
+git status            # sanity check: nothing from user_data/ or release/*.exe staged
+git remote add origin <your-repo-url>
+git push -u origin main
+```
+
+Then optionally build the exe (above) and attach it to a GitHub Release so non-developers can skip straight to Option A. If an API key or personalised template is ever committed by accident, rotate the key and purge it from history — deleting the file in a later commit is not enough.
+
+## Development notes
+
+- **Tkinter threading:** generation runs in a daemon thread and reports back through a `queue` polled with `after(100, …)`; never touch widgets from the worker thread.
+- **Tab switching** (`main.show_tab`): re-clicking the active Companies/Cover Letter tab refreshes it; leaving Companies unbinds its global mouse-wheel bindings.
+- **Style** is set once in `main._setup_style` (ttk `clam` theme, Tahoma, silver `#C0C0C0` face, navy `#000080` selection). Colours/status colours are constants in `app_core.py` / `job_tracker_tab.py`.
+- **Errors** from the core raise `RuntimeError` with user-facing messages (or `CsvFormatError` for bad application CSVs); tabs catch these and show dialogs — keep new failures in that style.

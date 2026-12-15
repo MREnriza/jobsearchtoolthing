@@ -1,0 +1,904 @@
+"""Component 1 — Job Tracking tab.
+
+Add applications (role/company/country; status and timestamp are
+automatic), filter/sort the colour-coded table, edit cells inline,
+delete rows, and import CSVs (append with de-duplication, or replace
+with a backup). Every change is saved straight back to
+``user_data/job_tracker.csv`` via ``app_core.write_applications``.
+Also defines the reusable ``AutocompleteEntry`` widget and the
+``ImportDialog``.
+"""
+import shutil
+import sys
+import tkinter as tk
+import tkinter.font as tkfont
+from collections import Counter
+from datetime import datetime
+from tkinter import filedialog, messagebox, ttk
+
+from .app_core import (
+    APP_TITLE,
+    BORDER,
+    COLUMNS,
+    COUNTRIES,
+    COUNTRY_ALIASES,
+    COUNTRY_BY_LOOSE,
+    CsvFormatError,
+    DATA_FILE,
+    DATE_FORMAT,
+    DEFAULT_STATUSES,
+    MUTED,
+    SURFACE,
+    fold,
+    fold_loose,
+    now_str,
+    parse_date,
+    rank_matches,
+    read_applications,
+    write_applications,
+)
+
+# Row colours per application status (classic pastel palette, black text).
+STATUS_COLORS = {
+    "Applied": "#FFF2CC",
+    "Interviewing": "#DDEBF7",
+    "Offer": "#FFE699",
+    "Accepted": "#A9D08E",
+    "Rejected": "#FFC7CE",
+    "Withdrawn": "#D9D9D9",
+}
+
+
+def _status_tag_name(status):
+    """Map a free-text status to its colour tag name, or None if unknown."""
+    s = (status or "").strip().lower()
+    if not s:
+        return None
+    if "accept" in s or "hired" in s:
+        return "status_accepted"
+    if "offer" in s:
+        return "status_offer"
+    if "interview" in s:
+        return "status_interviewing"
+    if "reject" in s:
+        return "status_rejected"
+    if "withdraw" in s:
+        return "status_withdrawn"
+    if "appl" in s or s in ("pending", "submitted", "sent", "screening"):
+        return "status_applied"
+    return None
+
+
+class AutocompleteEntry(ttk.Entry):
+    """
+    A text box that suggests values while you type.
+
+    suggest_fn(text) returns a list of suggestion strings. Click a suggestion,
+    or use Up/Down and Enter, to pick it. Esc closes the list. Any extra
+    key bindings added to this widget must use add="+".
+    """
+
+    MAX_ROWS = 8
+
+    def __init__(self, parent, suggest_fn, **kwargs):
+        super().__init__(parent, **kwargs)
+        self._suggest = suggest_fn
+        self._items = []
+        self._sel = -1
+        self._shown = False
+        self._popup = None
+        self._last_text = self.get()
+        self.bind("<KeyRelease>", self._on_key_release)
+        self.bind("<Down>", self._on_down)
+        self.bind("<Up>", self._on_up)
+        self.bind("<Return>", self._on_return)
+        self.bind("<KP_Enter>", self._on_return)
+        self.bind("<Escape>", self._on_escape)
+        self.bind("<FocusOut>", lambda e: self._hide(), add="+")
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+    # -- public
+    def reset(self):
+        """Call after the text was changed from code (e.g. cleared)."""
+        self._last_text = self.get()
+        self._hide()
+
+    # -- events
+    def _on_key_release(self, event):
+        text = self.get()
+        if text == self._last_text:
+            return  # arrow keys, Shift, etc.
+        self._last_text = text
+        if not text.strip():
+            self._hide()
+            return
+        items = self._suggest(text)
+        if len(items) == 1 and items[0] == text.strip():
+            items = []  # already typed exactly as suggested
+        self._show(items)
+
+    def _on_down(self, event):
+        if not self._shown:
+            self._show(self._suggest(self.get()))
+            if self._shown:
+                self._set_sel(0)
+        elif self._items:
+            self._set_sel(min(self._sel + 1, len(self._items) - 1))
+        return "break"
+
+    def _on_up(self, event):
+        if self._shown:
+            self._set_sel(self._sel - 1 if self._sel > 0 else -1)
+            return "break"
+
+    def _on_return(self, event):
+        if self._shown and self._sel >= 0:
+            self._accept(self._sel)
+            return "break"      # just fill in the box; Enter again submits
+        self._hide()
+
+    def _on_escape(self, event):
+        if self._shown:
+            self._hide()
+            return "break"
+
+    def _on_click(self, event):
+        index = self._popup.nearest(event.y)
+        if 0 <= index < len(self._items):
+            self._accept(index)
+        self.focus_set()
+        return "break"          # keep keyboard focus in the text box
+
+    def _on_motion(self, event):
+        index = self._popup.nearest(event.y)
+        if 0 <= index < len(self._items):
+            self._set_sel(index)
+
+    def _on_destroy(self, event):
+        if event.widget is self and self._popup is not None:
+            try:
+                self._popup.destroy()
+            except tk.TclError:
+                pass
+            self._popup = None
+
+    # -- popup handling
+    def _accept(self, index):
+        value = self._items[index]
+        self.delete(0, "end")
+        self.insert(0, value)
+        self.icursor("end")
+        self._last_text = value
+        self._hide()
+
+    def _set_sel(self, index):
+        self._sel = index
+        self._popup.selection_clear(0, "end")
+        if index >= 0:
+            self._popup.selection_set(index)
+            self._popup.see(index)
+
+    def _hide(self):
+        if self._popup is not None:
+            self._popup.place_forget()
+        self._shown = False
+        self._sel = -1
+
+    def _show(self, items):
+        items = items[: self.MAX_ROWS]
+        if not items:
+            self._hide()
+            return
+        top = self.winfo_toplevel()
+        if self._popup is None:
+            self._popup = tk.Listbox(
+                top, activestyle="none", exportselection=False, takefocus=0,
+                relief="sunken", borderwidth=2, highlightthickness=0,
+                selectbackground="#000080", selectforeground="#ffffff",
+            )
+            self._popup.bind("<Button-1>", self._on_click)
+            self._popup.bind("<Motion>", self._on_motion)
+        self._items = items
+        self._popup.delete(0, "end")
+        for item in items:
+            self._popup.insert("end", item)
+        self._popup.configure(height=len(items))
+        self._sel = -1
+        self._popup.selection_clear(0, "end")
+
+        self.update_idletasks()
+        x = self.winfo_rootx() - top.winfo_rootx()
+        y = self.winfo_rooty() - top.winfo_rooty() + self.winfo_height()
+        height = self._popup.winfo_reqheight()
+        if y + height > top.winfo_height():  # no room below: open upwards
+            y = max(0, self.winfo_rooty() - top.winfo_rooty() - height)
+        self._popup.place(x=x, y=y, width=max(self.winfo_width(), 180))
+        self._popup.lift()
+        self._shown = True
+
+
+# --------------------------------------------------------------------------
+# Import dialog (instructions + options)
+# --------------------------------------------------------------------------
+class ImportDialog(tk.Toplevel):
+    """Shows import instructions, then lets the user pick a file."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.title("Import from CSV")
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result = None  # (path, mode) when the user chooses a file
+        self.mode = tk.StringVar(value="append")
+
+        body = ttk.Frame(self, padding=14)
+        body.pack(fill="both", expand=True)
+
+        bold = tkfont.nametofont("TkDefaultFont").copy()
+        bold.configure(weight="bold")
+        self._bold = bold  # keep a reference
+        mono = tkfont.nametofont("TkFixedFont")
+
+        ttk.Label(body, text="How to import a CSV file", font=bold).pack(anchor="w")
+
+        text = tk.Text(
+            body, width=82, height=24, wrap="word", relief="solid",
+            borderwidth=1, padx=10, pady=8, cursor="arrow",
+        )
+        text.pack(fill="both", expand=True, pady=(8, 10))
+        text.tag_configure("b", font=bold)
+        text.tag_configure("code", font=mono, background="#ffffff", foreground="#222222")
+
+        def add(s, *tags):
+            text.insert("end", s, tags)
+
+        add("Your file needs a header row (the first line) with these columns. "
+            "Header names are not case-sensitive and the columns can be in any order.\n\n")
+        add("Job Role", "b"); add("  (required)  also accepted: Role, Job Title, Position\n")
+        add("Company", "b"); add("  (required)  also accepted: Employer\n")
+        add("Country", "b")
+        add("  (needed for every application)  older files without this column still import; "
+            "the country is left blank for you to fill in.\n")
+        add("Status", "b"); add("  (optional)  any text, e.g. Applied, Interviewing, Offer. Blank = Applied\n")
+        add("Date Applied", "b")
+        add("  (optional)  format YYYY-MM-DD HH:MM:SS. The time (or seconds) can be left "
+            "out. Blank = the moment you import.\n\n")
+        add("Example file:\n", "b")
+        add("Job Role,Company,Country,Status,Date Applied\n"
+            "Data Analyst,Acme Corp,Netherlands,Applied,2026-12-01 09:30:00\n"
+            "UX Designer,Globex,Germany,Interviewing,2026-11-28 14:05:00\n", "code")
+        add("\nGood to know\n", "b")
+        add("•  Comma- and semicolon-separated files both work (Excel in many European "
+            "countries saves CSV files with semicolons).\n")
+        add("•  Rows where both Job Role and Company are empty are ignored.\n")
+        add("•  Dates in another format are imported unchanged. Double-click the cell "
+            "in the table to fix them.\n")
+        add("•  When adding to existing applications, exact duplicates (same role, "
+            "company and date) are skipped.\n")
+        add("•  Tip: use “Save sample template…” below to get a ready-made file to fill in.\n")
+        text.configure(state="disabled")
+
+        ttk.Label(body, text="What should happen to your current applications?", font=bold).pack(anchor="w")
+        ttk.Radiobutton(
+            body, text="Add the imported rows to my existing applications",
+            variable=self.mode, value="append",
+        ).pack(anchor="w", pady=(4, 0))
+        ttk.Radiobutton(
+            body, text="Replace all existing applications (a backup copy of the current file is saved first)",
+            variable=self.mode, value="replace",
+        ).pack(anchor="w")
+
+        buttons = ttk.Frame(body)
+        buttons.pack(fill="x", pady=(14, 0))
+        ttk.Button(buttons, text="Save sample template…", command=self._save_template).pack(side="left")
+        choose = ttk.Button(buttons, text="Choose CSV file…", command=self._choose)
+        choose.pack(side="right")
+        ttk.Button(buttons, text="Cancel", command=self.destroy).pack(side="right", padx=(0, 8))
+
+        self.bind("<Escape>", lambda e: self.destroy())
+        choose.focus_set()
+
+        # Centre over the main window and make modal.
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _choose(self):
+        path = filedialog.askopenfilename(
+            parent=self, title="Choose a CSV file to import",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if path:
+            self.result = (path, self.mode.get())
+            self.destroy()
+
+    def _save_template(self):
+        path = filedialog.asksaveasfilename(
+            parent=self, title="Save sample template", defaultextension=".csv",
+            initialfile="job_tracker_template.csv", filetypes=[("CSV files", "*.csv")],
+        )
+        if not path:
+            return
+        sample = [
+            {"role": "Data Analyst", "company": "Acme Corp", "country": "Netherlands", "status": "Applied", "date": "2026-12-01 09:30:00"},
+            {"role": "UX Designer", "company": "Globex", "country": "Germany", "status": "Interviewing", "date": "2026-11-28 14:05:00"},
+        ]
+        try:
+            write_applications(path, sample)
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Could not save the template:\n{exc}", parent=self)
+            return
+        messagebox.showinfo(APP_TITLE, f"Template saved to:\n{path}", parent=self)
+
+
+# --------------------------------------------------------------------------
+
+class JobTrackerTab(ttk.Frame):
+    def __init__(self, parent, root):
+        super().__init__(parent, padding=12)
+        self.root = root
+        self.records = []          # list of dicts: _id, role, company, country, status, date
+        self._next_id = 1
+        self.sort_key = "date"
+        self.sort_desc = True
+        self._editor = None        # (widget, StringVar, iid, key) while editing a cell
+        self._muted = False        # suppress filter-triggered refreshes
+        self._flash_job = None
+
+        self._load_initial()       # may raise before any UI is shown
+        self._build_ui()
+        self.refresh()
+        missing = sum(1 for r in self.records if not r["country"])
+        if missing:
+            self.flash(f"{missing} application{'s have' if missing != 1 else ' has'} no country yet. "
+                       "Double-click the Country cell to add one.")
+
+    # ---------------------------------------------------------------- data
+    def _load_initial(self):
+        if DATA_FILE.exists():
+            rows, _ = read_applications(DATA_FILE, blank_date="")
+            self._add_rows(rows)
+        else:
+            write_applications(DATA_FILE, [])
+
+    def _add_rows(self, rows):
+        for row in rows:
+            self.records.append(self._make_record(**row))
+
+    def _make_record(self, role, company, country, status, date):
+        rec = {"_id": self._next_id, "role": role, "company": company,
+               "country": country, "status": status, "date": date}
+        self._next_id += 1
+        return rec
+
+    def _by_id(self, iid):
+        iid = int(iid)
+        return next((r for r in self.records if r["_id"] == iid), None)
+
+    def save(self):
+        try:
+            write_applications(DATA_FILE, self.records)
+            return True
+        except OSError as exc:
+            messagebox.showerror(
+                APP_TITLE,
+                f"Could not save to:\n{DATA_FILE}\n\n{exc}\n\n"
+                "If the file is open in another program (such as Excel), close it. "
+                "Your changes are still in the app and will be saved with your next change.",
+            )
+            return False
+
+    # ------------------------------------------------------------------ UI
+    def _build_ui(self):
+        style = ttk.Style()
+        if sys.platform.startswith("linux") and "clam" in style.theme_names():
+            style.theme_use("clam")
+        style.configure("Treeview", rowheight=22)
+        self.hint_color = MUTED
+
+        # ---- Add panel
+        add = ttk.LabelFrame(self, text="Add a new application", padding=14)
+        add.pack(fill="x", pady=(0, 10))
+        add.columnconfigure(0, weight=1)
+        add.columnconfigure(1, weight=1)
+        add.columnconfigure(2, weight=1)
+
+        self.role_var = tk.StringVar()
+        self.company_var = tk.StringVar()
+        self.country_var = tk.StringVar()
+        ttk.Label(add, text="Job Role").grid(row=0, column=0, sticky="w")
+        ttk.Label(add, text="Company").grid(row=0, column=1, sticky="w", padx=(10, 0))
+        ttk.Label(add, text="Country").grid(row=0, column=2, sticky="w", padx=(10, 0))
+        self.role_entry = ttk.Entry(add, textvariable=self.role_var)
+        self.role_entry.grid(row=1, column=0, sticky="ew")
+        self.company_entry = AutocompleteEntry(
+            add, lambda t: self._suggest("company", t), textvariable=self.company_var)
+        self.company_entry.grid(row=1, column=1, sticky="ew", padx=(10, 0))
+        self.country_entry = AutocompleteEntry(
+            add, lambda t: self._suggest("country", t), textvariable=self.country_var)
+        self.country_entry.grid(row=1, column=2, sticky="ew", padx=(10, 0))
+        ttk.Button(add, text="Submit", command=self.submit, style="Accent.TButton").grid(row=1, column=3, padx=(10, 0))
+        ttk.Label(
+            add, foreground=self.hint_color,
+            text="The status is set to “Applied” and the current date and time are recorded automatically. "
+                 "Company and Country suggest earlier entries as you type; capitals do not matter.",
+        ).grid(row=2, column=0, columnspan=4, sticky="w", pady=(6, 0))
+        self.role_entry.bind("<Return>", lambda e: self.submit())
+        self.company_entry.bind("<Return>", lambda e: self.submit(), add="+")
+        self.country_entry.bind("<Return>", lambda e: self.submit(), add="+")
+
+        # ---- Search & filter panel
+        flt = ttk.LabelFrame(self, text="Search & filter", padding=14)
+        flt.pack(fill="x")
+        self.search_var = tk.StringVar()
+        self.f_role = tk.StringVar()
+        self.f_company = tk.StringVar()
+        self.f_country = tk.StringVar()
+        self.f_status = tk.StringVar(value="All")
+        self.f_date = tk.StringVar()
+        for var in (self.search_var, self.f_role, self.f_company, self.f_country,
+                    self.f_status, self.f_date):
+            var.trace_add("write", self._on_filter_change)
+
+        labels = ("Search all columns", "Job Role", "Company", "Country", "Status", "Date Applied")
+        for col, label in enumerate(labels):
+            ttk.Label(flt, text=label).grid(row=0, column=col, sticky="w", padx=(0 if col == 0 else 8, 0))
+            flt.columnconfigure(col, weight=1)
+        self.search_entry = ttk.Entry(flt, textvariable=self.search_var)
+        self.search_entry.grid(row=1, column=0, sticky="ew")
+        ttk.Entry(flt, textvariable=self.f_role).grid(row=1, column=1, sticky="ew", padx=(8, 0))
+        ttk.Entry(flt, textvariable=self.f_company).grid(row=1, column=2, sticky="ew", padx=(8, 0))
+        ttk.Entry(flt, textvariable=self.f_country).grid(row=1, column=3, sticky="ew", padx=(8, 0))
+        self.status_filter = ttk.Combobox(flt, textvariable=self.f_status, state="readonly", values=["All"])
+        self.status_filter.grid(row=1, column=4, sticky="ew", padx=(8, 0))
+        ttk.Entry(flt, textvariable=self.f_date).grid(row=1, column=5, sticky="ew", padx=(8, 0))
+        ttk.Button(flt, text="Clear filters", command=self.reset_filters, style="Ghost.TButton").grid(row=1, column=6, padx=(10, 0))
+        example = datetime.now().strftime("%Y-%m")
+        ttk.Label(
+            flt, foreground=self.hint_color,
+            text=f"Filters match any part of the value and ignore capitals. "
+                 f"For dates, try a year, a month such as {example}, or a full day.",
+        ).grid(row=2, column=0, columnspan=7, sticky="w", pady=(6, 0))
+
+        # ---- Bottom bar (packed before the table so it never gets squeezed out)
+        bottom = ttk.Frame(self)
+        bottom.pack(side="bottom", fill="x", pady=(10, 0))
+        ttk.Button(bottom, text="Delete selected", command=self.delete_selected, style="Ghost.TButton").pack(side="left")
+        ttk.Button(bottom, text="Import CSV…", command=self.import_csv).pack(side="left", padx=(8, 0))
+        self.count_var = tk.StringVar()
+        ttk.Label(bottom, textvariable=self.count_var).pack(side="left", padx=(16, 0))
+        self.info_var = tk.StringVar()
+        ttk.Label(bottom, textvariable=self.info_var, foreground="#008000").pack(side="left", padx=(12, 0))
+        ttk.Label(bottom, text=f"Data file: {DATA_FILE}", foreground=self.hint_color).pack(side="right")
+
+        # ---- Table
+        ttk.Label(
+            self, foreground=self.hint_color,
+            text="Double-click any cell to edit it (Enter saves, Esc cancels). "
+                 "Click a column header to sort.",
+        ).pack(anchor="w", pady=(10, 2))
+
+        # Status colour legend
+        legend = tk.Frame(self, bg="#C0C0C0")
+        legend.pack(anchor="w", pady=(0, 4))
+        tk.Label(legend, text="Status:", bg="#C0C0C0", fg="#000000").pack(side="left", padx=(0, 6))
+        for name, color in STATUS_COLORS.items():
+            tk.Label(
+                legend, text=name, bg=color, fg="#000000",
+                relief="sunken", bd=1, padx=6, pady=1,
+            ).pack(side="left", padx=(0, 4))
+
+        frame = tk.Frame(self, bg=SURFACE, relief="sunken", bd=2)
+        frame.pack(fill="both", expand=True, pady=(4, 0))
+        frame.rowconfigure(0, weight=1)
+        frame.columnconfigure(0, weight=1)
+
+        self.tree = ttk.Treeview(
+            frame, columns=[c[0] for c in COLUMNS], show="headings", selectmode="extended"
+        )
+        vsb = ttk.Scrollbar(frame, orient="vertical", command=self._yview)
+        hsb = ttk.Scrollbar(frame, orient="horizontal", command=self._xview)
+        self.tree.configure(yscrollcommand=vsb.set, xscrollcommand=hsb.set)
+        self.tree.grid(row=0, column=0, sticky="nsew", padx=(1, 0), pady=1)
+        vsb.grid(row=0, column=1, sticky="ns")
+        hsb.grid(row=1, column=0, sticky="ew")
+
+        for key, header, width in COLUMNS:
+            self.tree.column(key, width=width, minwidth=90, stretch=key in ("role", "company"))
+        self._update_headings()
+        self.tree.tag_configure("odd", background="#F2F2F2")
+        for name, color in STATUS_COLORS.items():
+            tag = "status_" + name.lower()
+            if name == "Withdrawn":
+                self.tree.tag_configure(tag, background=color, font=("Tahoma", 9, "italic"))
+            else:
+                self.tree.tag_configure(tag, background=color)
+
+        self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<Delete>", self.delete_selected)
+        self.tree.bind("<BackSpace>", self.delete_selected)
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.tree.bind(seq, lambda e: self._commit_editor(), add=True)
+        self.root.bind("<Control-f>", lambda e: self.search_entry.focus_set())
+
+    def _update_headings(self):
+        for key, header, _ in COLUMNS:
+            arrow = ""
+            if key == self.sort_key:
+                arrow = " ▼" if self.sort_desc else " ▲"
+            self.tree.heading(key, text=header + arrow, command=lambda k=key: self.sort_by(k))
+
+    def _yview(self, *args):
+        self._commit_editor()
+        self.tree.yview(*args)
+
+    def _xview(self, *args):
+        self._commit_editor()
+        self.tree.xview(*args)
+
+    def flash(self, message):
+        if self._flash_job:
+            self.after_cancel(self._flash_job)
+        self.info_var.set(message)
+        self._flash_job = self.after(6000, self._clear_flash)
+
+    def _clear_flash(self):
+        self._flash_job = None
+        self.info_var.set("")
+
+    # ------------------------------------------------------ filter / sort
+    def _on_filter_change(self, *_):
+        if not self._muted:
+            self.refresh()
+
+    def reset_filters(self, refresh=True):
+        self._muted = True
+        for var in (self.search_var, self.f_role, self.f_company, self.f_country, self.f_date):
+            var.set("")
+        self.f_status.set("All")
+        self._muted = False
+        if refresh:
+            self.refresh()
+
+    def matches(self, rec):
+        q = self.search_var.get().strip().lower()
+        if q and not any(q in rec[key].lower() for key, _, _ in COLUMNS):
+            return False
+        for key, var in (("role", self.f_role), ("company", self.f_company),
+                         ("country", self.f_country), ("date", self.f_date)):
+            needle = var.get().strip().lower()
+            if needle and needle not in rec[key].lower():
+                return False
+        status = self.f_status.get()
+        if status != "All" and rec["status"].lower() != status.lower():
+            return False
+        return True
+
+    def sort_by(self, key):
+        if self.sort_key == key:
+            self.sort_desc = not self.sort_desc
+        else:
+            self.sort_key = key
+            self.sort_desc = key == "date"  # newest first for dates
+        self.refresh()
+
+    def status_options(self):
+        known = {s.lower() for s in DEFAULT_STATUSES}
+        extra = sorted(
+            {r["status"] for r in self.records if r["status"] and r["status"].lower() not in known},
+            key=str.lower,
+        )
+        return DEFAULT_STATUSES + extra
+
+    def refresh(self):
+        self._commit_editor(refresh=False)
+
+        options = ["All"] + self.status_options()
+        self.status_filter["values"] = options
+        if self.f_status.get() not in options:
+            self._muted = True
+            self.f_status.set("All")
+            self._muted = False
+
+        selected = set(self.tree.selection())
+        self.tree.delete(*self.tree.get_children())
+
+        key = self.sort_key
+        rows = [r for r in self.records if self.matches(r)]
+        rows.sort(key=lambda r: (r[key].lower(), r["_id"]), reverse=self.sort_desc)
+
+        for i, rec in enumerate(rows):
+            iid = str(rec["_id"])
+            status_tag = _status_tag_name(rec["status"])
+            if status_tag:
+                tags = (status_tag,)
+            elif i % 2:
+                tags = ("odd",)
+            else:
+                tags = ()
+            self.tree.insert(
+                "", "end", iid=iid,
+                values=[rec[k] for k, _, _ in COLUMNS],
+                tags=tags,
+            )
+            if iid in selected:
+                self.tree.selection_add(iid)
+
+        self._update_headings()
+        self.count_var.set(f"Showing {len(rows)} of {len(self.records)} applications")
+
+    # -------------------------------------------------------- autocomplete
+    def _usage(self, key, exclude_id=None):
+        """Map case-insensitive value -> (most used spelling, times used)."""
+        spellings = {}
+        for rec in self.records:
+            if rec["_id"] == exclude_id:
+                continue
+            value = " ".join(rec[key].split())
+            if value:
+                spellings.setdefault(fold(value), Counter())[value] += 1
+        return {f: (c.most_common(1)[0][0], sum(c.values())) for f, c in spellings.items()}
+
+    def _suggest(self, key, text):
+        """Suggestions for the Company / Country boxes."""
+        if key == "company":
+            return rank_matches(text, self._usage("company").values())
+        items = {fold_loose(name): (name, 0) for name in COUNTRIES}   # predefined list...
+        for _, (name, uses) in self._usage("country").items():       # ...plus earlier entries
+            loose = fold_loose(name)
+            known = items.get(loose)
+            items[loose] = (known[0] if known else name, uses)
+        return rank_matches(text, items.values(), COUNTRY_ALIASES)
+
+    def normalize_value(self, key, text, exclude_id=None):
+        """
+        Tidy a typed Company / Country so capitals never create duplicates:
+        "acme corp" becomes "Acme Corp" if you used that spelling before, and
+        "netherlands" or "usa" become "Netherlands" and "United States".
+        """
+        text = " ".join(text.split())
+        if not text:
+            return text
+        if key == "country":
+            if fold_loose(text) in COUNTRY_BY_LOOSE:
+                return COUNTRY_BY_LOOSE[fold_loose(text)]
+            known = self._usage("country", exclude_id).get(fold(text))
+            if known:
+                return known[0]
+            return COUNTRY_ALIASES.get(fold_loose(text), text)
+        if key == "company":
+            known = self._usage("company", exclude_id).get(fold(text))
+            if known:
+                return known[0]
+        return text
+
+    # ------------------------------------------------------------- submit
+    def submit(self):
+        role = self.role_var.get().strip()
+        company = self.company_var.get().strip()
+        country = self.country_var.get().strip()
+        if not role or not company or not country:
+            messagebox.showwarning(APP_TITLE, "Please enter a job role, a company and a country.")
+            first_empty = (self.role_entry if not role
+                           else self.company_entry if not company
+                           else self.country_entry)
+            first_empty.focus_set()
+            return
+
+        company = self.normalize_value("company", company)
+        country = self.normalize_value("country", country)
+        rec = self._make_record(role, company, country, "Applied", now_str())
+        self.records.append(rec)
+        self.save()
+
+        self.role_var.set("")
+        self.company_var.set("")
+        self.country_var.set("")
+        self.company_entry.reset()
+        self.country_entry.reset()
+        if not self.matches(rec):
+            self.reset_filters(refresh=False)  # make sure the new row is visible
+        self.refresh()
+        iid = str(rec["_id"])
+        if self.tree.exists(iid):
+            self.tree.selection_set(iid)
+            self.tree.see(iid)
+        self.flash(f"Added “{role}” at {company} ({country}).")
+        self.role_entry.focus_set()
+
+    # ------------------------------------------------------------- delete
+    def delete_selected(self, event=None):
+        selection = self.tree.selection()
+        if not selection:
+            messagebox.showinfo(APP_TITLE, "Select one or more rows in the table first.")
+            return
+        n = len(selection)
+        noun = "application" if n == 1 else "applications"
+        if not messagebox.askyesno(
+            APP_TITLE, f"Delete {n} selected {noun}? This cannot be undone.", icon="warning"
+        ):
+            return
+        ids = {int(i) for i in selection}
+        self.records = [r for r in self.records if r["_id"] not in ids]
+        self.save()
+        self.refresh()
+        self.flash(f"Deleted {n} {noun}.")
+
+    # --------------------------------------------------- inline cell edit
+    def _on_double_click(self, event):
+        if self.tree.identify_region(event.x, event.y) != "cell":
+            return
+        iid = self.tree.identify_row(event.y)
+        column = self.tree.identify_column(event.x)  # "#1", "#2", ...
+        if iid and column:
+            self._begin_edit(iid, int(column[1:]) - 1)
+
+    def _begin_edit(self, iid, col_index):
+        self._commit_editor()
+        if not self.tree.exists(iid):
+            return
+        key = COLUMNS[col_index][0]
+        bbox = self.tree.bbox(iid, f"#{col_index + 1}")
+        rec = self._by_id(iid)
+        if not bbox or rec is None:
+            return
+        x, y, w, h = bbox
+
+        var = tk.StringVar(value=rec[key])
+        if key == "status":
+            widget = ttk.Combobox(self.tree, textvariable=var, values=self.status_options())
+            widget.bind("<<ComboboxSelected>>", lambda e: self.after_idle(self._commit_editor))
+        elif key in ("company", "country"):
+            widget = AutocompleteEntry(
+                self.tree, lambda t, k=key: self._suggest(k, t), textvariable=var)
+        else:
+            widget = ttk.Entry(self.tree, textvariable=var)
+        widget.place(x=x, y=y, width=w, height=h)
+        widget.focus_set()
+        if key != "status":
+            widget.select_range(0, "end")
+            widget.icursor("end")
+        widget.bind("<Return>", lambda e: self._commit_editor(), add="+")
+        widget.bind("<KP_Enter>", lambda e: self._commit_editor(), add="+")
+        widget.bind("<Escape>", lambda e: self._cancel_editor(), add="+")
+        widget.bind("<FocusOut>", lambda e: self.after(100, self._check_focus_lost), add="+")
+        self._editor = (widget, var, iid, key)
+
+    def _check_focus_lost(self):
+        if self._editor is None:
+            return
+        try:
+            focused = self.focus_get()
+        except KeyError:
+            return  # focus is inside the combobox drop-down list
+        if focused is not self._editor[0]:
+            self._commit_editor()
+
+    def _cancel_editor(self):
+        if self._editor is None:
+            return
+        widget = self._editor[0]
+        self._editor = None
+        widget.destroy()
+        self.tree.focus_set()
+
+    def _commit_editor(self, refresh=True):
+        """Save the cell being edited. Returns True if data changed."""
+        if self._editor is None:
+            return False
+        widget, var, iid, key = self._editor
+        self._editor = None
+        new = var.get().strip()
+        widget.destroy()
+        self.tree.focus_set()
+
+        rec = self._by_id(iid)
+        if rec is None:
+            return False
+        if key in ("company", "country"):
+            new = self.normalize_value(key, new, exclude_id=rec["_id"])
+        if new == rec[key]:
+            return False
+
+        label = next(h for k, h, _ in COLUMNS if k == key)
+        if key == "date":
+            parsed = parse_date(new)
+            if parsed is None:
+                messagebox.showwarning(
+                    APP_TITLE,
+                    "That date was not recognised, so the change was not saved.\n\n"
+                    "Please use YYYY-MM-DD HH:MM:SS, for example 2026-12-14 09:30:00.",
+                )
+                return False
+            new = parsed.strftime(DATE_FORMAT)
+            if new == rec[key]:
+                return False
+        elif not new:
+            messagebox.showwarning(APP_TITLE, f"“{label}” cannot be empty, so the change was not saved.")
+            return False
+
+        rec[key] = new
+        self.save()
+        if refresh:
+            self.refresh()
+        return True
+
+    # --------------------------------------------------------------- import
+    def import_csv(self):
+        self._commit_editor()
+        dialog = ImportDialog(self.root)
+        self.root.wait_window(dialog)
+        if not dialog.result:
+            return
+        path, mode = dialog.result
+
+        try:
+            rows, bad_dates = read_applications(path, blank_date=now_str())
+        except CsvFormatError as exc:
+            messagebox.showerror(APP_TITLE, str(exc))
+            return
+        except OSError as exc:
+            messagebox.showerror(APP_TITLE, f"Could not read the file:\n{exc}")
+            return
+
+        if not rows:
+            messagebox.showinfo(APP_TITLE, "No applications were found in that file, so nothing was imported.")
+            return
+
+        duplicates = 0
+        if mode == "replace":
+            if not messagebox.askyesno(
+                APP_TITLE,
+                f"Replace your {len(self.records)} current applications with the "
+                f"{len(rows)} from the file?\n\nA backup copy of your current data will be saved first.",
+                icon="warning",
+            ):
+                return
+            if DATA_FILE.exists():
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                backup = DATA_FILE.with_name(f"job_tracker_backup_{stamp}.csv")
+                try:
+                    shutil.copy2(DATA_FILE, backup)
+                except OSError as exc:
+                    messagebox.showerror(APP_TITLE, f"Could not create a backup, so nothing was changed:\n{exc}")
+                    return
+            self.records = []
+            self._add_rows(rows)
+        else:
+            seen = {(r["role"].lower(), r["company"].lower(), r["date"]) for r in self.records}
+            fresh = []
+            for row in rows:
+                sig = (row["role"].lower(), row["company"].lower(), row["date"])
+                if sig in seen:
+                    duplicates += 1
+                    continue
+                seen.add(sig)
+                fresh.append(row)
+            self._add_rows(fresh)
+            rows = fresh
+
+        self.save()
+        self.reset_filters(refresh=False)
+        self.refresh()
+
+        lines = [f"Imported {len(rows)} application{'s' if len(rows) != 1 else ''}."]
+        if duplicates:
+            lines.append(f"Skipped {duplicates} duplicate{'s' if duplicates != 1 else ''} that you already had.")
+        no_country = sum(1 for r in rows if not r["country"])
+        if no_country:
+            lines.append(
+                f"{no_country} row{'s have' if no_country != 1 else ' has'} no country. "
+                "Double-click the Country cell in the table to fill them in."
+            )
+        if bad_dates:
+            lines.append(
+                f"{bad_dates} row{'s have' if bad_dates != 1 else ' has'} a date in an unrecognised format. "
+                "They were imported unchanged; double-click the date cell to fix them."
+            )
+        messagebox.showinfo(APP_TITLE, "\n\n".join(lines))
