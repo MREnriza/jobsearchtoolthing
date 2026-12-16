@@ -279,8 +279,8 @@ class ImportDialog(tk.Toplevel):
         add("Job Role", "b"); add("  (required)  also accepted: Role, Job Title, Position\n")
         add("Company", "b"); add("  (required)  also accepted: Employer\n")
         add("Country", "b")
-        add("  (needed for every application)  older files without this column still import; "
-            "the country is left blank for you to fill in.\n")
+        add("  (optional; needed for every application in the table)  rows without one "
+            "are flagged for you to fill in.\n")
         add("Status", "b"); add("  (optional)  any text, e.g. Applied, Interviewing, Offer. Blank = Applied\n")
         add("Date Applied", "b")
         add("  (optional)  format YYYY-MM-DD HH:MM:SS. The time (or seconds) can be left "
@@ -293,7 +293,8 @@ class ImportDialog(tk.Toplevel):
         add("•  Comma- and semicolon-separated files both work (Excel in many European "
             "countries saves CSV files with semicolons).\n")
         add("•  Rows where both Job Role and Company are empty are ignored.\n")
-        add("•  Dates in another format are imported unchanged. Double-click the cell "
+        add("•  Recognised date formats are normalised to YYYY-MM-DD HH:MM:SS; "
+            "unrecognised dates are imported unchanged — double-click the cell "
             "in the table to fix them.\n")
         add("•  When adding to existing applications, exact duplicates (same role, "
             "company and date) are skipped.\n")
@@ -471,9 +472,9 @@ class JobTrackerTab(ttk.Frame):
             return "break" if event is not None else None
         self._redo_stack.append(self._snapshot())
         self._restore(self._undo_stack.pop())
-        self.save()
+        saved = self.save()
         self.refresh()
-        self.flash("Undone.")
+        self.flash("Undone." if saved else "Undone (not saved yet — see error).")
         self._update_undo_redo_buttons()
         return "break" if event is not None else None
 
@@ -491,11 +492,19 @@ class JobTrackerTab(ttk.Frame):
             return "break" if event is not None else None
         self._undo_stack.append(self._snapshot())
         self._restore(self._redo_stack.pop())
-        self.save()
+        saved = self.save()
         self.refresh()
-        self.flash("Redone.")
+        self.flash("Redone." if saved else "Redone (not saved yet — see error).")
         self._update_undo_redo_buttons()
         return "break" if event is not None else None
+
+    def _focus_search(self, event=None):
+        # Ctrl+F is bound on the root, so guard it like undo/redo:
+        # only focus the (possibly hidden) search entry on this tab.
+        if not self.winfo_viewable() or self._other_window_grabbed():
+            return None
+        self.search_entry.focus_set()
+        return "break"
 
     def _other_window_grabbed(self):
         """True when a modal dialog outside this tab holds the grab.
@@ -704,7 +713,7 @@ class JobTrackerTab(ttk.Frame):
         self.tree.bind("<BackSpace>", self.delete_selected)
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.tree.bind(seq, lambda e: self._commit_editor(), add=True)
-        self.root.bind("<Control-f>", lambda e: self.search_entry.focus_set())
+        self.root.bind("<Control-f>", self._focus_search)
         # Undo/redo anywhere on this tab (guarded by _on_*_key when hidden,
         # so Ctrl+Z on the other tabs keeps its own meaning).
         for seq in ("<Control-z>", "<Control-Z>"):
@@ -851,7 +860,9 @@ class JobTrackerTab(ttk.Frame):
 
         self._update_headings()
         self._sync_selection_tags()
-        self.count_var.set(f"Showing {len(rows)} of {len(self.records)} applications")
+        self.count_var.set(
+            f"Showing {len(rows)} of {len(self.records)} "
+            f"application{'s' if len(self.records) != 1 else ''}")
 
     # -------------------------------------------------------- autocomplete
     def _usage(self, key, exclude_id=None):
@@ -921,7 +932,7 @@ class JobTrackerTab(ttk.Frame):
         self._push_history()
         rec = self._make_record(role, company, country, "Applied", now_str())
         self.records.append(rec)
-        self.save()
+        saved = self.save()
 
         self.role_var.set("")
         self.company_var.set("")
@@ -936,7 +947,8 @@ class JobTrackerTab(ttk.Frame):
             self.tree.selection_set(iid)
             self._sync_selection_tags()
             self.tree.see(iid)
-        self.flash(f"Added “{role}” at {company} ({country}).")
+        self.flash(f"Added “{role}” at {company} ({country})."
+                   if saved else f"Added “{role}” at {company} ({country}) — not saved yet (see error).")
         self.role_entry.focus_set()
 
     # ------------------------------------------------------------- delete
@@ -959,9 +971,9 @@ class JobTrackerTab(ttk.Frame):
         ids = {int(i) for i in selection}
         self._push_history()
         self.records = [r for r in self.records if r["_id"] not in ids]
-        self.save()
+        saved = self.save()
         self.refresh()
-        self.flash(f"Deleted {n} {noun}.")
+        self.flash(f"Deleted {n} {noun}." if saved else f"Deleted {n} {noun} (not saved yet — see error).")
 
     # --------------------------------------------------- inline cell edit
     def _on_double_click(self, event):
@@ -1181,7 +1193,7 @@ class JobTrackerTab(ttk.Frame):
             ):
                 return
             if DATA_FILE.exists():
-                stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+                stamp = datetime.now().strftime("%Y%m%d_%H%M%S%f")
                 backup = DATA_FILE.with_name(f"job_tracker_backup_{stamp}.csv")
                 try:
                     shutil.copy2(DATA_FILE, backup)
@@ -1209,13 +1221,17 @@ class JobTrackerTab(ttk.Frame):
             # unchanged"; a skipped duplicate's bad date was not imported.
             reported_bad_dates = sum(1 for r in fresh if parse_date(r["date"]) is None)
 
-        self.save()
+        saved = self.save()
         self.reset_filters(refresh=False)
         self.refresh()
 
         lines = [f"Imported {len(rows)} application{'s' if len(rows) != 1 else ''}."]
+        if not saved:
+            lines.append("Warning: the data file could not be saved (see the error above); "
+                         "the imported rows are shown but not yet on disk.")
         if duplicates:
-            lines.append(f"Skipped {duplicates} duplicate{'s' if duplicates != 1 else ''} that you already had.")
+            lines.append(f"Skipped {duplicates} duplicate{'s' if duplicates != 1 else ''} "
+                         "(already present, or repeated within the file).")
         no_country = sum(1 for r in rows if not r["country"])
         if no_country:
             lines.append(

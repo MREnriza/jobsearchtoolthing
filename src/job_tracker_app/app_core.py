@@ -674,7 +674,10 @@ def extract_pdf_text(path):
             page_text = page.get_text("text") or ""
             pages.append(page_text)
             collected += len(page_text)
-            if collected >= MAX_CV_CHARS:
+            # Stop on *cleaned* length (whitespace-heavy pages should not
+            # crowd out substantive later pages), with a raw sanity bound.
+            if collected >= MAX_CV_CHARS * 4 or \
+                    len(_clean_whitespace("\n".join(pages))) >= MAX_CV_CHARS:
                 break
     except RuntimeError:
         raise
@@ -705,6 +708,7 @@ def is_valid_url(url):
     try:
         parsed = urlparse(text)
         host = parsed.hostname  # raises ValueError for malformed bracketed hosts
+        _port = parsed.port  # raises ValueError for invalid/out-of-range ports
     except ValueError:
         return False
     return parsed.scheme.lower() in ("http", "https") and bool(host)
@@ -973,7 +977,7 @@ _CLOSED_POSTING_PATTERNS = (
     r"(job|position|vacancy|opening|role|posting|opportunity) has been (filled|closed|expired)(?![-\w])",
     r"(job|position|vacancy|opening|role|posting|opportunity) is no longer open",
     r"this (job|position|vacancy|opening|posting).{0,40}(no longer available|expired|closed)(?![-\w])",
-    r"applications are now closed",
+    r"applications (are )?(now )?closed(?![-\w])",
     r"(position|job|vacancy|opening) (closed|expired|filled)(?![-\w])",
     r"niet langer open",
     r"niet meer open\s+voor sollicitaties",
@@ -1075,6 +1079,13 @@ def fetch_job_posting(url):
             continue
         seen.add(key)
         candidates.append(link)
+
+    # Prefer keyword paths (about/careers/company/...) over generic
+    # homepages when taking the first two, keeping document order
+    # within each tier (stable sort).
+    candidates.sort(key=lambda link: 0 if any(
+        word in urlparse(link).path.lower()
+        for word in ("about", "career", "company", "who-we-are", "overview")) else 1)
 
     combined = main_text
     for link in candidates[:2]:
@@ -1235,7 +1246,7 @@ def _extract_letter_body(data):
             return value
         return ""
 
-    for key in ("body", "letter_body", "cover_letter", "letter", "text"):
+    for key in ("body", "content", "letter_body", "cover_letter", "letter", "text"):
         found = _text_from(data.get(key))
         if found:
             return found
@@ -1405,7 +1416,8 @@ def _model_candidates(config):
     is only used for Groq endpoints; for other providers a failed
     lookup is surfaced instead of silently substituting a Groq model id.
     """
-    configured = str(config.get("model") or DEFAULT_AI_CONFIG["model"]).strip()
+    configured = (str(config.get("model") or "").strip()
+                  or DEFAULT_AI_CONFIG["model"])
     if configured.lower() != "auto":
         return [configured], f"Using configured model: {configured}"
 
@@ -1514,9 +1526,12 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
 
     # Try the ranked candidates in order: a model-specific failure
     # (quota, not found, forbidden, provider 5xx) falls through to the
-    # next candidate instead of failing the whole generation.
+    # next candidate instead of failing the whole generation. At most
+    # five candidates are tried, so a provider listing many dead models
+    # cannot grind through all of them at 120 s each.
+    tried_candidates = candidates[:5]
     raw_response = None
-    for attempt, candidate in enumerate(candidates):
+    for attempt, candidate in enumerate(tried_candidates):
         model = candidate
         request = Request(
             endpoint,
@@ -1532,7 +1547,7 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
                 detail = exc.read().decode("utf-8", errors="replace")[:1000]
             except Exception:
                 detail = ""
-            if exc.code in (403, 404, 408, 429, 500, 502, 503, 504) and attempt < len(candidates) - 1:
+            if exc.code in (403, 404, 408, 429, 500, 502, 503, 504) and attempt < len(tried_candidates) - 1:
                 continue
             if exc.code == 429:
                 raise RuntimeError(
@@ -1700,7 +1715,11 @@ def write_filled_docx(template_path, output_path, date_text, salutation, body, u
     DOCX XML is preserved.
     """
     with zipfile.ZipFile(template_path, "r") as source:
-        xml = source.read("word/document.xml").decode("utf-8")
+        try:
+            xml = source.read("word/document.xml").decode("utf-8")
+        except KeyError as exc:
+            raise RuntimeError(
+                "The cover-letter template is missing word/document.xml.") from exc
 
         # The whole salutation paragraph is replaced with cover_salutation()'s
         # output (which already includes "Dear" and the trailing comma), so
@@ -1906,6 +1925,7 @@ def _csv_safe_cell(value):
 def write_applications(path, records):
     """Write records to a CSV file atomically (temp file, then replace)."""
     path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=path.stem + "_", suffix=".tmp", dir=str(path.parent))
     try:
         # utf-8-sig so Excel opens accents/umlauts correctly.

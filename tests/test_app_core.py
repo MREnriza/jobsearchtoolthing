@@ -503,6 +503,62 @@ class Audit2Tests(unittest.TestCase):
         self.assertEqual(c._extract_letter_body({"body": {"body": ["P1", "P2"]}}), "P1\n\nP2")
 
 
+class Audit3Tests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="jt_audit3_"))
+        c._MODEL_CACHE.clear()
+
+    def test_invalid_ports_are_invalid_urls(self):
+        self.assertFalse(c.is_valid_url("http://example.com:99999/x"))
+        self.assertFalse(c.is_valid_url("http://example.com:abc/x"))
+        self.assertTrue(c.is_valid_url("http://example.com:8080/x"))
+
+    def test_top_level_content_body_key(self):
+        self.assertEqual(c._extract_letter_body({"content": "Hello para"}), "Hello para")
+
+    def test_applications_closed_phrasing_variants(self):
+        self.assertTrue(c._looks_like_closed_posting("Applications closed on Friday."))
+        self.assertFalse(c._looks_like_closed_posting("This role is closed-loop focused."))
+
+    def test_blank_configured_model_means_auto(self):
+        config = {"api_key": "k", "base_url": "https://api.groq.com/openai/v1", "model": "   "}
+        with mock.patch.object(c, "fetch_available_models", return_value=["m1"]):
+            candidates, _note = c._model_candidates(config)
+        self.assertEqual(candidates, ["m1"])
+
+    def test_employer_links_prefer_keyword_paths(self):
+        main_text = "Job description. " + "detail " * 60
+        links = ["https://vendor.example.org/", "https://acme.example.com/about-us"]
+        fetched = []
+        def fake_html(url, timeout=15, attempts=3):
+            fetched.append(url)
+            if url == "https://jobs.example.com/job/1":
+                return main_text, links
+            return "Employer page text. " * 30, []
+        with mock.patch.object(c, "fetch_workday_posting", return_value=None), \
+             mock.patch.object(c, "fetch_html_text", side_effect=fake_html):
+            combined = c.fetch_job_posting("https://jobs.example.com/job/1")
+        self.assertEqual(fetched[1:], [
+            "https://acme.example.com/about-us", "https://vendor.example.org/"])
+        self.assertLess(
+            combined.index("Employer website: https://acme.example.com/about-us"),
+            combined.index("Employer website: https://vendor.example.org/"))
+
+    def test_write_applications_creates_parent_dir(self):
+        path = self.dir / "nested" / "deeper" / "apps.csv"
+        c.write_applications(path, [{"role": "Dev", "company": "Acme", "country": "NL",
+                                      "status": "Applied", "date": "2026-01-01 00:00:00"}])
+        rows, _ = c.read_applications(path)
+        self.assertEqual(rows[0]["company"], "Acme")
+
+    def test_write_filled_docx_missing_document_part(self):
+        bad_template = self.dir / "bad.docx"
+        with zipfile.ZipFile(bad_template, "w") as z:
+            z.writestr("foo.txt", "hello")
+        with self.assertRaisesRegex(RuntimeError, "word/document.xml"):
+            c.write_filled_docx(bad_template, self.dir / "out.docx", "D", "S", "Body.")
+
+
 class AiCallTests(unittest.TestCase):
     """call_ai_for_letter candidate fallthrough, driven by a fake urlopen."""
 

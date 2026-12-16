@@ -194,6 +194,11 @@ class CompaniesTab(ttk.Frame):
             self._render()
             return
         self._csv_signature = signature
+        if not self.companies:
+            # A genuinely empty/missing file (a successful read returning
+            # no rows) forgets sector state; a transient read failure
+            # above deliberately keeps it for the next refresh.
+            self._sector_open = {}
 
         if not path.exists():
             self.status_var.set(f"CSV not found in the assets folder: {COMPANIES_CSV_NAME}")
@@ -201,7 +206,9 @@ class CompaniesTab(ttk.Frame):
             self.status_var.set("No companies found in the CSV.")
         else:
             sectors = len({c["sector"] for c in self.companies})
-            self.status_var.set(f"{len(self.companies)} companies in {sectors} sectors")
+            self.status_var.set(
+                f"{len(self.companies)} compan{'y' if len(self.companies) == 1 else 'ies'} "
+                f"in {sectors} sector{'s' if sectors != 1 else ''}")
         self._render()
 
     def _render(self):
@@ -210,7 +217,6 @@ class CompaniesTab(ttk.Frame):
         self._sector_blocks = []
 
         if not self.companies:
-            self._sector_open = {}   # no sectors to remember while empty
             msg = "No company data to display."
             path = self._companies_csv_path()
             if not path.exists():

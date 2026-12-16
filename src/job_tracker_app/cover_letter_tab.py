@@ -115,6 +115,13 @@ class CoverLetterTab(ttk.Frame):
             except tk.TclError:
                 pass
             self._details_save_job = None
+            # Flush a pending valid edit instead of losing it when the
+            # window closes within the 500 ms debounce window.
+            try:
+                if not self._details_errors():
+                    save_user_details(self._details_values())
+            except Exception:
+                pass
         self._on_mousewheel_unbind_all()
 
     def _make_fonts(self):
@@ -1050,10 +1057,11 @@ class CoverLetterTab(ttk.Frame):
             return
         if not self._ai_ready:
             self._check_ai_config()
-            messagebox.showwarning(APP_TITLE, self._ai_note, parent=self)
-            return
-        if self.busy:
-            return
+            if not self._ai_ready:
+                messagebox.showwarning(APP_TITLE, self._ai_note, parent=self)
+                return
+            # The re-check found a usable key: fall through and generate
+            # instead of warning with the (now stale) "ready" note.
 
         self.busy = True
         self._progress_queue = queue.Queue()
@@ -1170,8 +1178,10 @@ class CoverLetterTab(ttk.Frame):
                 os.startfile(str(path))  # noqa: S606 (opens in the user's default app)
             elif not webbrowser.open(str(path)):
                 raise OSError("no browser/application is associated with this path")
+            return True
         except Exception as exc:
             show_error(APP_TITLE, f"Could not open:\n{exc}", parent=self)
+            return False
 
     def _open_cv_folder(self):
         try:
@@ -1203,8 +1213,8 @@ class CoverLetterTab(ttk.Frame):
         except Exception as exc:
             show_error(APP_TITLE, f"Could not create AI settings:\n{exc}", parent=self)
             return
-        self._open_path(AI_CONFIG_FILE)
-        self._set_status(
-            "Open ai_settings.json, add your API key, save, then click \U0001F504 to re-check.",
-            MUTED,
-        )
+        if self._open_path(AI_CONFIG_FILE):
+            self._set_status(
+                "Open ai_settings.json, add your API key, save, then click \U0001F504 to re-check.",
+                MUTED,
+            )
