@@ -104,7 +104,7 @@ Create a cover letter of approximately 300–400 words, unless the nature of the
 Use this structure:
 
 Opening
-Start with a direct, engaging and position-specific introduction. Avoid generic openings such as "I am writing to express my interest in..."
+Start with a brief self-introduction of two to four sentences: your current or most recent relevant role, your years of experience or graduation status where relevant, your previous employer/context, one or two key strengths, and one concrete relevant achievement — then name the exact role and company and give a specific reason for the fit. If an INTRODUCTION PROFILE is provided in the user message, use those user-supplied facts first for this introduction and fill any missing parts only from the CV and job description; never invent missing facts. Avoid generic openings such as "I am writing to express my interest in..."
 
 Professional relevance
 Explain why my experience is relevant to the position. Establish the connection between my background and the employer's requirements.

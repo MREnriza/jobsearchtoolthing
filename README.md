@@ -10,7 +10,7 @@ calling your configured AI provider for cover letters, and opening a
 Google search when you click a company card.
 
 The three tabs are **Job Tracking**, **Companies**, and **Cover Letter
-Creation**. The latest release is **v1.1.3**.
+Creation**. The latest release is **v1.1.4**.
 
 ## Contents
 
@@ -68,7 +68,7 @@ Files inside `user_data`:
 | Path | What it is |
 |---|---|
 | `job_tracker.csv` | Your applications (created with headers only on first run) |
-| `user_details.json` | Your Details contact fields for cover letters |
+| `user_details.json` | Your Details contact fields and optional introduction profile |
 | `ai_settings.json` | AI provider settings, including your API key |
 | `userCV\*.pdf` | Your CV — exactly one PDF is used |
 | `cover letters\*.docx` | Generated cover letters |
@@ -261,6 +261,17 @@ are fine. If the saved file is corrupt, the fields start blank and
 the load error is shown inline; filling in valid details overwrites
 it on the next auto-save.
 
+**Brief introduction (optional).** Below the CV panel in the same card
+are optional fields for the letter’s opening self-introduction:
+current/recent role, experience/graduation status, up to three key
+strengths, previous employer/context, and up to three achievements
+(one sentence each). Every field may be left blank — supplied values
+take precedence in the opening paragraph, and anything blank is
+inferred from your CV. Length limits are generous (60–280 characters
+per field), invalid entries are flagged inline and block generation
+until fixed, and values auto-save to `user_details.json` (500 ms
+debounce, flushed on close) independently of the required details.
+
 #### CV
 
 Put exactly one PDF in `user_data\userCV`, or use **Import CV PDF** in
@@ -333,9 +344,11 @@ A filled-in URL must be valid even when a description is also pasted.
    used on its own. Any fetches are capped at 2 MB per response.
 3. **Call the AI** with the prompt from
    `assets/cover letter prompt.txt`, your CV, and the posting text
-   (delimiter-wrapped as untrusted data). The reply must be JSON with
-   `company_name`, `recipient_name`/`recipient_type`, and `body`
-   (alternate body keys and paragraph lists are tolerated). The body
+   (delimiter-wrapped as untrusted data). If you filled in the optional
+   introduction profile, it is included as its own delimited section
+   and used first for the opening self-introduction. The reply must be JSON with
+   `company_name`, `recipient_name`/`recipient_type`, `job_title`, and
+   `body` (alternate body keys and paragraph lists are tolerated). The body
    is cleaned of any salutation/sign-off the model added.
 4. **Fill the Word template** (`assets/templatecoverletter.docx`):
    date, salutation (built locally, so it never doubles up like
@@ -349,9 +362,12 @@ A filled-in URL must be valid even when a description is also pasted.
    `word/document.xml` is processed — keep placeholders in the letter
    body, not in a separate Word header part.
 5. **Write the output** atomically to
-   `user_data\cover letters\<Company>_Cover_Letter_<timestamp>.docx`
-   (microsecond timestamp, so rapid generations cannot overwrite each
-   other). The status card shows the file name, who the salutation was
+   `user_data\cover letters\<receiver>_<role>_CoverLetter.docx`.
+   The receiver ranks named person + company first, then the person
+   alone, then the company alone; the role comes from the AI reply’s
+   `job_title`, else the posting’s Workday title or URL slug. There is
+   deliberately no timestamp — if that name already exists, a `_2`,
+   `_3`, … suffix is added instead of overwriting an earlier letter. The status card shows the file name, who the salutation was
    prepared for, and the model used; **Open file** and
    **Open folder location** in the card header open the result
    (Open file enables only after a generation in this session). A
@@ -467,12 +483,12 @@ otherwise next to the exe).
 py -m unittest discover -s tests -v
 ```
 
-The shipped suite (79 tests) covers the non-GUI core: date parsing,
+The shipped suite (91 tests) covers the non-GUI core: date parsing,
 CSV read/write (delimiters, encodings, quoting, formula guard),
 companies CSV parsing, URL/Workday handling, charset decoding,
 SSRF literal blocking, AI JSON/body normalisation, model
 eligibility/candidates and the mocked chat call, user-details
-validation, filename/matching helpers, HTML extraction, encrypted-PDF
+validation (including the optional introduction profile), filename/matching helpers, HTML extraction, encrypted-PDF
 handling, and DOCX filling (including hyperlink preservation). GUI
 behaviour is verified manually by running the app — if you drive the
 tabs from a test script, patch `job_tracker_tab.DATA_FILE` (and the

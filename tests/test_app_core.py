@@ -559,6 +559,141 @@ class Audit3Tests(unittest.TestCase):
             c.write_filled_docx(bad_template, self.dir / "out.docx", "D", "S", "Body.")
 
 
+class IntroProfileTests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="jt_intro_"))
+
+    def test_blank_intro_is_valid(self):
+        self.assertEqual(c.validate_intro_profile({}), [])
+        self.assertEqual(c.normalize_intro_profile(None)["current_role"], "")
+
+    def test_intro_length_and_placeholder_limits(self):
+        errors = c.validate_intro_profile({"strength_1": "x" * 61})
+        self.assertTrue(any(e.startswith("Key strength 1") for e in errors), errors)
+        errors = c.validate_intro_profile({"current_role": "[Your Role]"})
+        self.assertTrue(any("placeholder" in e for e in errors), errors)
+
+    def test_intro_and_details_persist_without_clobbering(self):
+        details_file = self.dir / "user_details.json"
+        with mock.patch.object(c, "USER_DATA_DIR", self.dir), \
+             mock.patch.object(c, "USER_DETAILS_FILE", details_file):
+            c.save_intro_profile({"current_role": "Analyst", "strength_1": "SQL"})
+            c.save_user_details(VALID_DETAILS)
+            self.assertEqual(c.read_intro_profile()["current_role"], "Analyst")
+            self.assertEqual(c.read_user_details()["name"], "Jane Smith")
+            c.save_user_details(VALID_DETAILS)
+            self.assertEqual(c.read_intro_profile()["strength_1"], "SQL")
+
+    def test_call_ai_includes_intro_section_only_when_supplied(self):
+        seen = []
+        config = {"api_key": "sk-test", "base_url": "https://api.example.com/v1",
+                  "model": "good-model"}
+        fake = AiCallTests()._fake_urlopen(seen)
+        with mock.patch.object(c, "urlopen", side_effect=fake):
+            c.call_ai_for_letter("prompt", "cv", "job", config,
+                                 intro_profile={"current_role": "Analyst",
+                                                "strength_1": "SQL modelling"})
+        user_content = seen[0]["payload"]["messages"][1]["content"]
+        self.assertIn("<intro_data>", user_content)
+        self.assertIn("Current / recent role: Analyst", user_content)
+        self.assertIn("Key strengths: SQL modelling", user_content)
+        seen.clear()
+        with mock.patch.object(c, "urlopen", side_effect=fake):
+            c.call_ai_for_letter("prompt", "cv", "job", config)
+        self.assertNotIn("<intro_data>", seen[0]["payload"]["messages"][1]["content"])
+
+    def test_generate_pipeline_passes_intro_to_ai(self):
+        import importlib.util
+        if importlib.util.find_spec("pymupdf") is None:
+            self.skipTest("PyMuPDF not installed")
+        import pymupdf
+        cv_dir = self.dir / "userCV"; cv_dir.mkdir()
+        out_dir = self.dir / "cover letters"; out_dir.mkdir()
+        doc = pymupdf.open(); doc.new_page().insert_text((72, 72), "Jane Smith CV, Python developer.")
+        doc.save(cv_dir / "cv.pdf"); doc.close()
+        captured = {}
+        def fake_call(prompt, cv_text, job_text, config, intro_profile=None):
+            captured["intro"] = intro_profile
+            return {"company": "ASML", "recipient": "Jane Smith", "recipient_type": "person",
+                    "role": "Support Engineer",
+                    "body": "Body text.", "connections": [], "factuality_check": [],
+                    "model": "fake", "model_note": "test"}
+        with mock.patch.object(c, "USER_CV_DIR", cv_dir), \
+             mock.patch.object(c, "COVER_LETTER_DIR", out_dir), \
+             mock.patch.object(c, "USER_DATA_DIR", self.dir), \
+             mock.patch.object(c, "AI_CONFIG_FILE", self.dir / "ai_settings.json"), \
+             mock.patch.object(c, "USER_DETAILS_FILE", self.dir / "user_details.json"), \
+             mock.patch.object(c, "read_ai_config",
+                               return_value={"api_key": "k", "base_url": "https://api.example.com/v1", "model": "m"}), \
+             mock.patch.object(c, "call_ai_for_letter", side_effect=fake_call):
+            docx_path, _result = c.generate_cover_letter_docx(
+                url="", job_description="Support Engineer job text.",
+                user_details=VALID_DETAILS,
+                intro_profile={"current_role": "Analyst", "strength_1": "SQL"})
+            self.assertEqual(docx_path.name,
+                             "Jane_Smith_ASML_Support_Engineer_CoverLetter.docx")
+            self.assertTrue(docx_path.exists())
+            second_path, _result2 = c.generate_cover_letter_docx(
+                url="", job_description="Support Engineer job text.",
+                user_details=VALID_DETAILS,
+                intro_profile={"current_role": "Analyst", "strength_1": "SQL"})
+            self.assertEqual(second_path.name,
+                             "Jane_Smith_ASML_Support_Engineer_CoverLetter_2.docx")
+            self.assertTrue(second_path.exists())
+            self.assertTrue(docx_path.exists(), "first letter must not be overwritten")
+        self.assertEqual(captured["intro"]["current_role"], "Analyst")
+        self.assertEqual(captured["intro"]["achievement_1"], "")
+
+
+class CoverLetterFilenameTests(unittest.TestCase):
+    def test_receiver_ranking_person_and_company(self):
+        stem = c._cover_letter_stem(
+            {"company": "ASML", "recipient": "Jane Smith", "recipient_type": "person",
+             "role": "Product Owner"})
+        self.assertEqual(stem, "Jane_Smith_ASML_Product_Owner_CoverLetter")
+
+    def test_receiver_person_only_and_company_only(self):
+        self.assertEqual(
+            c._cover_letter_stem({"recipient": "Jane Smith", "recipient_type": "person",
+                                  "role": "Analyst"}),
+            "Jane_Smith_Analyst_CoverLetter")
+        self.assertEqual(
+            c._cover_letter_stem({"company": "ASML", "recipient": "ASML",
+                                  "recipient_type": "company", "role": "Analyst"}),
+            "ASML_Analyst_CoverLetter")
+
+    def test_receiver_company_not_duplicated_in_team_name(self):
+        stem = c._cover_letter_stem(
+            {"company": "ASML", "recipient": "ASML Recruitment Team",
+             "recipient_type": "company", "role": "Analyst"})
+        self.assertEqual(stem, "ASML_Recruitment_Team_Analyst_CoverLetter")
+
+    def test_role_from_workday_title_and_url_slug(self):
+        result = {"company": "ASML", "recipient": "Jane Smith", "recipient_type": "person"}
+        self.assertEqual(
+            c._cover_letter_stem(result, "Workday job posting\nTitle: Support Engineer\nBody"),
+            "Jane_Smith_ASML_Support_Engineer_CoverLetter")
+        self.assertEqual(
+            c._cover_letter_stem(result, "", "https://careers.dhl.com/eu/nl/job/ABC123/-Junior-Product-Owner-ServicePoint"),
+            "Jane_Smith_ASML_Junior_Product_Owner_ServicePoint_CoverLetter")
+
+    def test_no_receiver_or_role_falls_back_to_coverletter(self):
+        self.assertEqual(c._cover_letter_stem({}), "CoverLetter")
+
+    def test_unique_path_suffixes_duplicates(self):
+        tmp = Path(tempfile.mkdtemp(prefix="jt_names_"))
+        (tmp / "ASML_CoverLetter.docx").write_text("one")
+        (tmp / "ASML_CoverLetter_2.docx").write_text("two")
+        self.assertEqual(c._unique_docx_path(tmp, "ASML_CoverLetter").name,
+                         "ASML_CoverLetter_3.docx")
+
+    def test_normalize_captures_job_title_as_role(self):
+        result = c.normalize_ai_result({
+            "company_name": "ASML", "recipient_name": "Jane Smith",
+            "job_title": "Product Owner", "body": "Body text."})
+        self.assertEqual(result["role"], "Product Owner")
+
+
 class AiCallTests(unittest.TestCase):
     """call_ai_for_letter candidate fallthrough, driven by a fake urlopen."""
 

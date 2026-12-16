@@ -37,6 +37,7 @@ from .app_core import (
     DEFAULT_AI_CONFIG,
     FONT_FAMILY,
     FONT_SEMIBOLD,
+    INTRO_PROFILE_FIELDS,
     MUTED,
     SUCCESS,
     SURFACE,
@@ -51,10 +52,14 @@ from .app_core import (
     find_cv_files,
     generate_cover_letter_docx,
     is_valid_url,
+    normalize_intro_profile,
     normalize_user_details,
     read_ai_config,
+    read_intro_profile,
     read_user_details,
+    save_intro_profile,
     save_user_details,
+    validate_intro_profile,
     validate_user_details,
 )
 from .dialogs import show_error
@@ -100,6 +105,22 @@ class CoverLetterTab(ttk.Frame):
         }
         self._detail_entries = {}
 
+        # Optional brief-introduction profile, stored in the same file
+        # under its own keys; every field may be left blank.
+        try:
+            saved_intro = read_intro_profile()
+        except Exception as exc:
+            saved_intro = {}
+            self._intro_load_error = str(exc)
+        else:
+            self._intro_load_error = None
+        self.intro_vars = {
+            key: tk.StringVar(value=saved_intro.get(key, ""))
+            for key, _label in INTRO_PROFILE_FIELDS
+        }
+        self._intro_entries = {}
+        self._intro_save_job = None
+
         self._make_fonts()
         self._build_ui()
         self.refresh()
@@ -120,6 +141,17 @@ class CoverLetterTab(ttk.Frame):
             try:
                 if not self._details_errors():
                     save_user_details(self._details_values())
+            except Exception:
+                pass
+        if getattr(self, "_intro_save_job", None) is not None:
+            try:
+                self.after_cancel(self._intro_save_job)
+            except tk.TclError:
+                pass
+            self._intro_save_job = None
+            try:
+                if not self._intro_errors():
+                    save_intro_profile(self._intro_values())
             except Exception:
                 pass
         self._on_mousewheel_unbind_all()
@@ -233,6 +265,66 @@ class CoverLetterTab(ttk.Frame):
         ).pack(fill="x", pady=(12, 6))
         self.cv_state_frame = tk.Frame(self.details_card, bg=SURFACE)
         self.cv_state_frame.pack(fill="x")
+
+        # Optional brief-introduction profile: everything here may be
+        # left blank, in which case the AI infers that part from the CV.
+        tk.Frame(self.details_card, bg=BORDER, height=1).pack(fill="x", pady=(14, 10))
+        tk.Label(
+            self.details_card,
+            text="Brief introduction (optional)",
+            font=self._section_font, bg=SURFACE, fg=TEXT, anchor="w",
+        ).pack(fill="x", anchor="w")
+        tk.Label(
+            self.details_card,
+            text="Leave blank to let the AI infer your introduction from your CV. "
+                 "Anything you enter here is used for the opening self-introduction "
+                 "and saved with your details.",
+            font=self._small_font, bg=SURFACE, fg=MUTED, justify="left", anchor="w",
+            wraplength=760,
+        ).pack(fill="x", anchor="w", pady=(4, 0))
+        intro_fields = tk.Frame(self.details_card, bg=SURFACE)
+        intro_fields.pack(fill="x", pady=(10, 0))
+        intro_fields.columnconfigure(0, weight=1)
+        intro_fields.columnconfigure(1, weight=1)
+        intro_labels = dict(INTRO_PROFILE_FIELDS)
+        intro_layout = (
+            ("current_role", 0, 0), ("experience", 0, 1),
+            ("strength_1", 1, 0), ("strength_2", 1, 1),
+            ("strength_3", 2, 0), ("employer_context", 2, 1),
+        )
+        for key, row, col in intro_layout:
+            tk.Label(
+                intro_fields, text=intro_labels[key], font=self._label_font,
+                bg=SURFACE, fg=TEXT,
+            ).grid(row=row * 2, column=col, sticky="w", padx=(0 if col == 0 else 12, 0))
+            entry = ttk.Entry(
+                intro_fields, textvariable=self.intro_vars[key], font=self._body_font
+            )
+            entry.grid(
+                row=row * 2 + 1, column=col, sticky="ew",
+                padx=(0 if col == 0 else 10, 0), pady=(2, 8),
+            )
+            self._intro_entries[key] = entry
+            self.intro_vars[key].trace_add("write", lambda *_: self._on_intro_changed())
+        for i, key in enumerate(("achievement_1", "achievement_2", "achievement_3")):
+            label_row = 6 + i * 2
+            tk.Label(
+                intro_fields, text=intro_labels[key], font=self._label_font,
+                bg=SURFACE, fg=TEXT,
+            ).grid(row=label_row, column=0, columnspan=2, sticky="w")
+            entry = ttk.Entry(
+                intro_fields, textvariable=self.intro_vars[key], font=self._body_font
+            )
+            entry.grid(
+                row=label_row + 1, column=0, columnspan=2, sticky="ew", pady=(2, 8),
+            )
+            self._intro_entries[key] = entry
+            self.intro_vars[key].trace_add("write", lambda *_: self._on_intro_changed())
+        self.intro_status_label = tk.Label(
+            intro_fields, text="", font=self._small_font, bg=SURFACE, fg=MUTED,
+            anchor="w", justify="left", wraplength=760,
+        )
+        self.intro_status_label.grid(row=12, column=0, columnspan=2, sticky="w")
 
         job_body = self._card(
             self.inner,
@@ -490,6 +582,7 @@ class CoverLetterTab(ttk.Frame):
 
     def refresh(self):
         self._sync_details_ui()
+        self._sync_intro_ui()
         # Check the AI config before the CV state recomputes the default
         # status, so that status never describes a stale API-key state.
         self._check_ai_config()
@@ -532,6 +625,12 @@ class CoverLetterTab(ttk.Frame):
             self._set_status(
                 f"Fill in Your Details: {self._details_errors()[0]}",
                 DANGER if self._details_entered_something() else MUTED,
+                is_default=True,
+            )
+        elif self._intro_errors():
+            self._set_status(
+                f"Introduction: {self._intro_errors()[0]}",
+                DANGER if self._intro_entered_something() else MUTED,
                 is_default=True,
             )
         elif not self._ai_ready:
@@ -602,6 +701,67 @@ class CoverLetterTab(ttk.Frame):
             return
         self._details_load_error = None
         self._sync_details_ui()
+
+    # ------------------------------------------------------ introduction
+    def _intro_values(self):
+        return normalize_intro_profile({key: var.get() for key, var in self.intro_vars.items()})
+
+    def _intro_errors(self):
+        return validate_intro_profile(self._intro_values())
+
+    def _intro_entered_something(self):
+        return any(var.get().strip() for var in self.intro_vars.values())
+
+    def _sync_intro_ui(self):
+        """Show the first introduction problem (if any) under its fields."""
+        if not hasattr(self, "intro_status_label"):
+            return []
+        errors = self._intro_errors()
+        if getattr(self, "_intro_load_error", None):
+            self.intro_status_label.configure(
+                text=f"Could not load saved introduction: {self._intro_load_error}", fg=DANGER)
+        elif errors:
+            self.intro_status_label.configure(
+                text=errors[0],
+                fg=DANGER if self._intro_entered_something() else MUTED)
+        else:
+            self.intro_status_label.configure(text="")
+        self._update_generate_state()
+        return errors
+
+    def _on_intro_changed(self):
+        if self._intro_save_job is not None:
+            try:
+                self.after_cancel(self._intro_save_job)
+            except tk.TclError:
+                pass
+            self._intro_save_job = None
+        errors = self._sync_intro_ui()
+        if not errors:
+            self._intro_save_job = self.after(500, self._save_intro)
+        if not self.busy and self._status_is_default:
+            self._default_status()
+
+    def _save_intro(self):
+        self._intro_save_job = None
+        if self._intro_errors():
+            return
+        try:
+            save_intro_profile(self._intro_values())
+        except Exception as exc:
+            self.intro_status_label.configure(text=str(exc), fg=DANGER)
+            return
+        self._intro_load_error = None
+        self._sync_intro_ui()
+
+    def _focus_first_invalid_intro(self, errors):
+        for key, label in INTRO_PROFILE_FIELDS:
+            if any(error.startswith(f"{label}:") for error in errors):
+                entry = self._intro_entries.get(key)
+                if entry is not None:
+                    entry.focus_set()
+                    entry.select_range(0, "end")
+                return
 
     def _focus_first_invalid_detail(self, errors):
         for key, label in USER_DETAIL_FIELDS:
@@ -962,6 +1122,7 @@ class CoverLetterTab(ttk.Frame):
         can_generate = (
             self._cv_ready
             and not self._details_errors()
+            and not self._intro_errors()
             and self._ai_ready
             and job_ready
             and not self.busy
@@ -1055,6 +1216,16 @@ class CoverLetterTab(ttk.Frame):
                 parent=self,
             )
             return
+        intro_errors = self._intro_errors()
+        if intro_errors:
+            self._sync_intro_ui()
+            self._focus_first_invalid_intro(intro_errors)
+            messagebox.showwarning(
+                APP_TITLE,
+                "Please fix your introduction:\n\n" + "\n".join(intro_errors),
+                parent=self,
+            )
+            return
         if not self._ai_ready:
             self._check_ai_config()
             if not self._ai_ready:
@@ -1070,7 +1241,7 @@ class CoverLetterTab(ttk.Frame):
 
         thread = threading.Thread(
             target=self._worker,
-            args=(url, job_description, self._details_values()),
+            args=(url, job_description, self._details_values(), self._intro_values()),
             daemon=True,
         )
         try:
@@ -1084,7 +1255,7 @@ class CoverLetterTab(ttk.Frame):
             return
         self.after(100, self._poll_worker)
 
-    def _worker(self, url, job_description, user_details):
+    def _worker(self, url, job_description, user_details, intro_profile):
         def report(message):
             self._progress_queue.put(("progress", message))
 
@@ -1094,6 +1265,7 @@ class CoverLetterTab(ttk.Frame):
                 user_details=user_details,
                 progress=report,
                 job_description=job_description,
+                intro_profile=intro_profile,
             )
         except Exception as exc:
             self._progress_queue.put(("error", exc))
