@@ -48,6 +48,7 @@ from .app_core import (
     read_applications,
     write_applications,
 )
+from .dialogs import show_error
 
 # Row colours per application status: Fluent-style subtle tints (pale tint
 # background with a dark, readable tinted foreground) rather than the old
@@ -353,7 +354,7 @@ class ImportDialog(tk.Toplevel):
         try:
             write_applications(path, sample)
         except OSError as exc:
-            messagebox.showerror(APP_TITLE, f"Could not save the template:\n{exc}", parent=self)
+            show_error(APP_TITLE, f"Could not save the template:\n{exc}", parent=self)
             return
         messagebox.showinfo(APP_TITLE, f"Template saved to:\n{path}", parent=self)
 
@@ -414,11 +415,12 @@ class JobTrackerTab(ttk.Frame):
             write_applications(DATA_FILE, self.records)
             return True
         except OSError as exc:
-            messagebox.showerror(
+            show_error(
                 APP_TITLE,
                 f"Could not save to:\n{DATA_FILE}\n\n{exc}\n\n"
                 "If the file is open in another program (such as Excel), close it. "
                 "Your changes are still in the app and will be saved with your next change.",
+                parent=self,
             )
             return False
 
@@ -505,11 +507,19 @@ class JobTrackerTab(ttk.Frame):
             grab = self.tk.call("grab", "current")
         except tk.TclError:
             return False
+        # tk.call may return the grab window wrapped in a 1-tuple.
+        if isinstance(grab, (list, tuple)):
+            grab = grab[0] if grab else ""
         grab = str(grab) if grab else ""
         if not grab:
             return False
         own = str(self)
-        return not (grab == own or grab.startswith(own + "."))
+        if grab == own or grab.startswith(own + "."):
+            # A grab inside this tab is ours — except that only the
+            # combobox popdown (which grabs while open) should not block
+            # undo/redo; any other descendant grab is treated as modal.
+            return ".popdown" not in grab
+        return True
 
     def _on_undo_key(self, event=None):
         if not self.winfo_viewable() or self._other_window_grabbed():
@@ -1021,9 +1031,13 @@ class JobTrackerTab(ttk.Frame):
     def _editor_mousewheel(self, event):
         """Commit the edit on a wheel event over the editor, then scroll."""
         delta = getattr(event, "delta", 0)
-        if getattr(event, "num", 0) == 4 or delta > 0:
+        if delta > 0:
             direction = -1
-        elif getattr(event, "num", 0) == 5 or delta < 0:
+        elif delta < 0:
+            direction = 1
+        elif getattr(event, "num", 0) == 4:
+            direction = -1
+        elif getattr(event, "num", 0) == 5:
             direction = 1
         else:
             direction = 0
@@ -1146,10 +1160,10 @@ class JobTrackerTab(ttk.Frame):
         try:
             rows, bad_dates = read_applications(path, blank_date=now_str())
         except CsvFormatError as exc:
-            messagebox.showerror(APP_TITLE, str(exc))
+            show_error(APP_TITLE, str(exc), parent=self)
             return
         except OSError as exc:
-            messagebox.showerror(APP_TITLE, f"Could not read the file:\n{exc}")
+            show_error(APP_TITLE, f"Could not read the file:\n{exc}", parent=self)
             return
 
         if not rows:
@@ -1172,7 +1186,7 @@ class JobTrackerTab(ttk.Frame):
                 try:
                     shutil.copy2(DATA_FILE, backup)
                 except OSError as exc:
-                    messagebox.showerror(APP_TITLE, f"Could not create a backup, so nothing was changed:\n{exc}")
+                    show_error(APP_TITLE, f"Could not create a backup, so nothing was changed:\n{exc}", parent=self)
                     return
             self._push_history()
             self.records = []

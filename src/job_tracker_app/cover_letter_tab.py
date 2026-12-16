@@ -57,6 +57,7 @@ from .app_core import (
     save_user_details,
     validate_user_details,
 )
+from .dialogs import show_error
 
 class CoverLetterTab(ttk.Frame):
     """Generate a cover-letter DOCX from your details/CV and a job posting
@@ -372,9 +373,11 @@ class CoverLetterTab(ttk.Frame):
         )
         self.status_label.pack(fill="x")
 
-        # Yellow proofread disclaimer, shown only under the "Created: ..."
-        # success message (see _set_status/disclaimer). Pale-yellow fill
-        # with dark text keeps it clearly yellow but still readable.
+        # Yellow proofread disclaimer, shown only with the "Created: ..."
+        # success message (see _set_status/disclaimer), packed above the
+        # status text but below this card's header row (see
+        # _set_disclaimer_visible). Pale-yellow fill with dark text keeps
+        # it clearly yellow but still readable.
         self.disclaimer_label = tk.Label(
             status_body,
             text="\u26a0 Disclaimer: please proofread and edit the output and ensure information is correct before sending.",
@@ -428,15 +431,16 @@ class CoverLetterTab(ttk.Frame):
 
     @staticmethod
     def _wheel_direction(event):
-        # -1 scrolls up, +1 scrolls down, 0 = not a wheel event.
-        if getattr(event, "num", 0) == 4:
-            return -1
-        if getattr(event, "num", 0) == 5:
-            return 1
+        # -1 scrolls up, +1 scrolls down, 0 = not a wheel event. Prefer
+        # delta when present (MouseWheel); Button-4/5 carry num only.
         delta = getattr(event, "delta", 0)
         if delta > 0:
             return -1
         if delta < 0:
+            return 1
+        if getattr(event, "num", 0) == 4:
+            return -1
+        if getattr(event, "num", 0) == 5:
             return 1
         return 0
 
@@ -489,7 +493,7 @@ class CoverLetterTab(ttk.Frame):
         self.status_var.set(text)
         self.status_label.configure(fg=color)
         self._status_is_default = is_default
-        # The yellow proofread disclaimer belongs only under the
+        # The yellow proofread disclaimer belongs only with the
         # "Created: ..." success message; every other status hides it.
         self._set_disclaimer_visible(disclaimer)
 
@@ -498,7 +502,9 @@ class CoverLetterTab(ttk.Frame):
             return
         if visible:
             if not self.disclaimer_label.winfo_manager():
-                self.disclaimer_label.pack(fill="x", pady=(8, 0))
+                # Above the status/output text, directly beneath the
+                # card header row (status_body is the frame below it).
+                self.disclaimer_label.pack(fill="x", pady=(0, 8), before=self.status_label)
         elif self.disclaimer_label.winfo_manager():
             self.disclaimer_label.pack_forget()
 
@@ -638,6 +644,10 @@ class CoverLetterTab(ttk.Frame):
                 anchor="w",
             ).pack(anchor="w")
             self._update_generate_state()
+            # Mirror the success path: recompute a default status so a
+            # stale "Ready..." cannot survive the folder becoming unreadable.
+            if self._status_is_default and not self.busy:
+                self._default_status()
             return
 
         signature = tuple(p.name for p in cv_files)
@@ -662,6 +672,7 @@ class CoverLetterTab(ttk.Frame):
                 text="Import CV PDF",
                 style="Accent.TButton",
                 command=self._import_cv,
+                state="disabled" if (self._cv_import_busy or self.busy) else "normal",
             ).pack(anchor="w", pady=(12, 0))
             tk.Label(
                 panel,
@@ -952,10 +963,13 @@ class CoverLetterTab(ttk.Frame):
         self.generate_button.configure(state="normal" if can_generate else "disabled")
 
     def _import_cv(self):
+        if self._cv_import_busy or self.busy:
+            return  # one import (or generation) at a time: a second start
+            # would replace the progress queue and orphan the first result
         try:
             existing = find_cv_files()
         except Exception as exc:
-            messagebox.showerror(
+            show_error(
                 APP_TITLE, f"Could not read the CV folder:\n{exc}", parent=self)
             return
         if existing:
@@ -976,7 +990,7 @@ class CoverLetterTab(ttk.Frame):
             return
         source_path = Path(source)
         if source_path.suffix.lower() != ".pdf":
-            messagebox.showerror(APP_TITLE, "Please choose a PDF file.", parent=self)
+            show_error(APP_TITLE, "Please choose a PDF file.", parent=self)
             return
 
         self._set_status("Checking CV PDF…", ACCENT)
@@ -1008,11 +1022,13 @@ class CoverLetterTab(ttk.Frame):
         except Exception as exc:
             self._cv_import_busy = False
             self._set_status("CV import failed.", DANGER)
-            messagebox.showerror(APP_TITLE, f"Could not import that CV:\n{exc}", parent=self)
+            show_error(APP_TITLE, f"Could not import that CV:\n{exc}", parent=self)
             return
         self.after(100, self._poll_worker)
 
     def _generate(self):
+        if self.busy or self._cv_import_busy:
+            return
         url = self.url_var.get().strip()
         job_description = self._job_description_text()
         if self._job_input_error():
@@ -1055,7 +1071,7 @@ class CoverLetterTab(ttk.Frame):
             self.busy = False
             self._set_status("Cover-letter creation failed.", DANGER)
             self._update_generate_state()
-            messagebox.showerror(
+            show_error(
                 APP_TITLE, f"Could not start cover-letter creation:\n{exc}", parent=self)
             return
         self.after(100, self._poll_worker)
@@ -1087,7 +1103,7 @@ class CoverLetterTab(ttk.Frame):
                         self.busy = False
                         self._set_status("Cover-letter creation failed.", DANGER)
                         self._update_generate_state()
-                        messagebox.showerror(
+                        show_error(
                             APP_TITLE,
                             f"Cover-letter creation failed:\n{payload}",
                             parent=self,
@@ -1118,7 +1134,7 @@ class CoverLetterTab(ttk.Frame):
                         self._cv_import_busy = False
                         self._set_status("CV import failed.", DANGER)
                         self._update_generate_state()
-                        messagebox.showerror(
+                        show_error(
                             APP_TITLE,
                             f"Could not import that CV:\n{payload}",
                             parent=self,
@@ -1133,7 +1149,7 @@ class CoverLetterTab(ttk.Frame):
             try:
                 self._set_status("Cover-letter creation failed.", DANGER)
                 self._update_generate_state()
-                messagebox.showerror(
+                show_error(
                     APP_TITLE, f"Cover-letter creation failed:\n{exc}", parent=self)
             except tk.TclError:
                 pass
@@ -1155,13 +1171,13 @@ class CoverLetterTab(ttk.Frame):
             elif not webbrowser.open(str(path)):
                 raise OSError("no browser/application is associated with this path")
         except Exception as exc:
-            messagebox.showerror(APP_TITLE, f"Could not open:\n{exc}", parent=self)
+            show_error(APP_TITLE, f"Could not open:\n{exc}", parent=self)
 
     def _open_cv_folder(self):
         try:
             ensure_cover_directories()
         except Exception as exc:
-            messagebox.showerror(
+            show_error(
                 APP_TITLE, f"Could not create the CV folder:\n{exc}", parent=self)
             return
         self._open_path(USER_CV_DIR)
@@ -1170,7 +1186,7 @@ class CoverLetterTab(ttk.Frame):
         try:
             ensure_cover_directories()
         except Exception as exc:
-            messagebox.showerror(
+            show_error(
                 APP_TITLE, f"Could not create the output folder:\n{exc}", parent=self)
             return
         self._open_path(COVER_LETTER_DIR)
@@ -1185,7 +1201,7 @@ class CoverLetterTab(ttk.Frame):
         try:
             ensure_ai_config()
         except Exception as exc:
-            messagebox.showerror(APP_TITLE, f"Could not create AI settings:\n{exc}", parent=self)
+            show_error(APP_TITLE, f"Could not create AI settings:\n{exc}", parent=self)
             return
         self._open_path(AI_CONFIG_FILE)
         self._set_status(

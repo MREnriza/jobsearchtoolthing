@@ -14,7 +14,7 @@ the tab and switching back to it stay cheap.
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
-from tkinter import messagebox, ttk
+from tkinter import ttk
 from urllib.parse import quote_plus
 
 from .app_core import (
@@ -33,6 +33,7 @@ from .app_core import (
     TEXT,
     read_companies,
 )
+from .dialogs import show_error
 
 class CompaniesTab(ttk.Frame):
     CARD_MIN_WIDTH = 260
@@ -209,6 +210,7 @@ class CompaniesTab(ttk.Frame):
         self._sector_blocks = []
 
         if not self.companies:
+            self._sector_open = {}   # no sectors to remember while empty
             msg = "No company data to display."
             path = self._companies_csv_path()
             if not path.exists():
@@ -461,4 +463,4 @@ class CompaniesTab(ttk.Frame):
             if not webbrowser.open_new_tab(url):
                 raise OSError("no browser is associated with web links")
         except Exception as exc:
-            messagebox.showerror(APP_TITLE, f"Could not open the browser:\n{exc}")
+            show_error(APP_TITLE, f"Could not open the browser:\n{exc}", parent=self)

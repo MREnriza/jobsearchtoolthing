@@ -11,7 +11,7 @@ dialog instead of a traceback.
 import sys
 import tkinter as tk
 import tkinter.font as tkfont
-from tkinter import messagebox, ttk
+from tkinter import ttk
 
 from .app_core import (
     ACCENT,
@@ -36,6 +36,7 @@ from .app_core import (
     ensure_user_data_directory,
 )
 from .companies_tab import CompaniesTab
+from .dialogs import show_error
 from .cover_letter_tab import CoverLetterTab
 from .job_tracker_tab import JobTrackerTab
 
@@ -332,10 +333,11 @@ def main():
         ensure_user_data_directory()
         JobTrackerApp(root)
     except (CsvFormatError, OSError) as exc:
-        messagebox.showerror(
+        show_error(
             APP_TITLE,
             f"Could not open your data file:\n{DATA_FILE}\n\n{exc}\n\n"
             "The file has not been changed. Fix it or move it aside, then start the app again.",
+            parent=root,
         )
         root.destroy()
         return

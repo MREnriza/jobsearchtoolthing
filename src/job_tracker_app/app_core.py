@@ -24,6 +24,7 @@ import ipaddress
 import json
 import os
 import re
+import ssl
 import sys
 import tempfile
 import threading
@@ -35,7 +36,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, unquote, urljoin, urlparse
-from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+from urllib.request import HTTPRedirectHandler, HTTPSHandler, Request, build_opener, urlopen
 
 APP_TITLE = "Job Tracker"
 
@@ -149,6 +150,32 @@ HTTP_RETRY_DELAYS = (2, 5, 10)
 NETWORK_RETRY_DELAYS = (1, 2, 4)
 _MODEL_CACHE = {}
 _MODEL_CACHE_LOCK = threading.Lock()
+_SSL_CONTEXT = None
+_SSL_CONTEXT_LOCK = threading.Lock()
+
+
+def _ssl_context():
+    """Shared TLS context for outgoing HTTPS (job pages and the AI API).
+
+    Prefer the ``certifi`` CA bundle when available: Python's default
+    OpenSSL store on Windows can be a stale/minimal bundle (e.g. only
+    ~50 roots from a system ``cert.pem``), which fails certificate
+    verification for sites whose issuer chain it lacks — e.g.
+    ``careers.dhl.com`` failed with CERTIFICATE_VERIFY_FAILED under the
+    default context but verifies fine against certifi's bundle.
+    Falls back to the default context if certifi is unavailable.
+    """
+    global _SSL_CONTEXT
+    if _SSL_CONTEXT is not None:
+        return _SSL_CONTEXT
+    with _SSL_CONTEXT_LOCK:
+        if _SSL_CONTEXT is None:
+            try:
+                import certifi
+                _SSL_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+            except Exception:
+                _SSL_CONTEXT = ssl.create_default_context()
+    return _SSL_CONTEXT
 
 DATE_FORMAT = "%Y-%m-%d %H:%M:%S"
 ACCEPTED_DATE_FORMATS = (
@@ -307,7 +334,22 @@ def _read_text(path):
     for bom, encoding in ((codecs.BOM_UTF32_LE, "utf-32"), (codecs.BOM_UTF32_BE, "utf-32"),
                           (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
         if raw.startswith(bom):
-            return raw.decode(encoding)
+            # A truncated/corrupt BOM file decodes with replacement
+            # chars rather than raising a raw UnicodeDecodeError.
+            return raw.decode(encoding, errors="replace")
+    # BOM-less UTF-16: ASCII-heavy text has NULs concentrated on one
+    # byte parity (odd positions for LE, even for BE). Without this,
+    # the UTF-8 attempt below "succeeds" and cells keep embedded NULs.
+    sample = raw[:4096]
+    if len(sample) >= 4:
+        even_nuls = sample[0::2].count(0)
+        odd_nuls = sample[1::2].count(0)
+        total_nuls = even_nuls + odd_nuls
+        if total_nuls >= 10 and total_nuls / len(sample) > 0.25:
+            if odd_nuls >= total_nuls * 0.8:
+                return raw.decode("utf-16-le", errors="replace")
+            if even_nuls >= total_nuls * 0.8:
+                return raw.decode("utf-16-be", errors="replace")
     for encoding in ("utf-8-sig", "cp1252"):
         try:
             return raw.decode(encoding)
@@ -324,11 +366,15 @@ class _PageTextParser(HTMLParser):
 
     SKIP_TAGS = {"script", "style", "noscript", "svg", "template"}
     BLOCK_TAGS = {"p", "div", "br", "li", "h1", "h2", "h3", "h4", "h5", "h6",
-                  "tr", "td", "th", "section", "article", "header", "footer"}
-    # Inline elements get a trailing space on their end tag so minified
-    # markup like <span>Software</span><span>Engineer</span> does not glue
-    # words together (whitespace collapsing tidies the extra spaces).
-    INLINE_TAGS = {"span", "a", "strong", "em", "b", "i", "u", "code", "small", "sub", "sup"}
+                  "tr", "section", "article", "header", "footer"}
+    CELL_TAGS = {"td", "th"}
+    # Container inline elements get a trailing space on their end tag so
+    # minified markup like <span>Software</span><span>Engineer</span> does
+    # not glue words together (whitespace collapsing tidies the extra
+    # spaces). Pure formatting elements (strong/em/b/...) are excluded:
+    # a space after </strong> would split intra-word formatting such as
+    # <strong>Soft</strong>ware.
+    INLINE_TAGS = {"span", "a", "button", "label"}
 
     def __init__(self, base_url):
         super().__init__(convert_charrefs=True)
@@ -354,6 +400,8 @@ class _PageTextParser(HTMLParser):
             return
         if tag in self.BLOCK_TAGS:
             self.parts.append("\n")
+        elif tag in self.CELL_TAGS:
+            self.parts.append(" ")
         if tag == "a" and attrs.get("href"):
             try:
                 self.links.append(urljoin(self.base_url, attrs["href"]))
@@ -367,8 +415,10 @@ class _PageTextParser(HTMLParser):
             return
         if self._skip_depth:
             return
-        if tag in self.BLOCK_TAGS or tag in self.INLINE_TAGS:
-            self.parts.append("\n" if tag in self.BLOCK_TAGS else " ")
+        if tag in self.BLOCK_TAGS:
+            self.parts.append("\n")
+        elif tag in self.INLINE_TAGS or tag in self.CELL_TAGS:
+            self.parts.append(" ")
 
     def handle_data(self, data):
         if not self._skip_depth:
@@ -412,6 +462,14 @@ def _create_json_if_missing(path, data):
             os.link(tmp, path)
         except FileExistsError:
             pass  # another process created it first; theirs wins
+        except OSError:
+            # Filesystem without hard-link support (FAT/exFAT, some
+            # shares): fall back to exclusive creation with the temp bytes.
+            try:
+                with open(path, "xb") as out:
+                    out.write(Path(tmp).read_bytes())
+            except FileExistsError:
+                pass
     finally:
         try:
             os.unlink(tmp)
@@ -442,7 +500,10 @@ def normalize_user_details(details):
     """Return the four detail fields as single-line, trimmed strings."""
     details = details or {}
     return {
-        key: " ".join(str(details.get(key) or "").split())
+        # NFC first so decomposed accents (e + combining acute) compare
+        # and validate the same as their precomposed forms.
+        key: unicodedata.normalize(
+            "NFC", " ".join(str(details.get(key) or "").split()))
         for key, _label in USER_DETAIL_FIELDS
     }
 
@@ -495,7 +556,7 @@ def validate_user_details(details):
             or _local.startswith(".")
             or _local.endswith(".")
             or _bad_domain_labels
-            or not re.fullmatch(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email)
+            or not re.fullmatch(r"[A-Za-z0-9._%+\-']+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}", email)
         ):
             errors.append("Email: enter a valid address like name@company.com.")
         elif _domain.lower() in ("example.com", "example.org", "example.net"):
@@ -649,12 +710,22 @@ def is_valid_url(url):
     return parsed.scheme.lower() in ("http", "https") and bool(host)
 
 
+def _is_loopback_host(host):
+    host = (host or "").lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def _is_blocked_ip_url(url):
     """True if the URL host is a non-public IP literal (loopback/private/etc.).
 
-    Only literal IPs are checked — no DNS lookup is done — which still
-    blocks the classic SSRF targets (cloud metadata, localhost services)
-    given directly or via a redirect.
+    Only literal IPs (plus localhost names) are checked — no DNS lookup
+    is done — which still blocks the classic SSRF targets (cloud
+    metadata, localhost services) given directly or via a redirect.
     """
     try:
         host = urlparse(url).hostname
@@ -662,6 +733,9 @@ def _is_blocked_ip_url(url):
         return True
     if not host:
         return False
+    host = host.rstrip(".")
+    if host.lower() == "localhost" or host.lower().endswith(".localhost"):
+        return True
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -673,47 +747,78 @@ def _is_blocked_ip_url(url):
 class _BlockPrivateRedirectHandler(HTTPRedirectHandler):
     """Refuse redirects onto non-public IP literals (see _is_blocked_ip_url)."""
 
+    def __init__(self, allow_loopback=False):
+        super().__init__()
+        self.allow_loopback = allow_loopback
+
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if _is_blocked_ip_url(newurl):
-            raise RuntimeError(f"Refusing to follow a redirect to a non-public address:\n{newurl}")
+            try:
+                new_host = urlparse(newurl).hostname
+            except ValueError:
+                new_host = None
+            if not (self.allow_loopback and _is_loopback_host(new_host)):
+                raise RuntimeError(f"Refusing to follow a redirect to a non-public address:\n{newurl}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
 def _decode_response_text(raw, headers):
-    """Decode response bytes with the header charset (or a <meta> sniff)."""
-    charset = None
+    """Decode response bytes with the header charset (or a <meta> sniff).
+
+    Bogus/non-text charsets (e.g. ``zip`` passes codecs.lookup but is
+    not a text encoding) fall through to the sniffed/UTF-8 candidates
+    instead of raising LookupError.
+    """
+    candidates = []
     if headers is not None:
         try:
-            charset = headers.get_content_charset()
+            header_charset = headers.get_content_charset()
         except Exception:
-            charset = None
-    if charset:
+            header_charset = None
+        if header_charset:
+            candidates.append(header_charset)
+    sniff = raw[:4096].lower()
+    match = re.search(rb'charset\s*=\s*["\']?\s*([a-z0-9_\-]+)', sniff)
+    if match:
+        meta_charset = match.group(1).decode("ascii", "ignore")
+        if meta_charset not in candidates:
+            candidates.append(meta_charset)
+    candidates.append("utf-8")
+    for encoding in candidates:
         try:
-            codecs.lookup(charset)
-        except (LookupError, ValueError):
-            charset = "utf-8"
-    if not charset:
-        sniff = raw[:4096].lower()
-        match = re.search(rb'charset\s*=\s*["\']?\s*([a-z0-9_\-]+)', sniff)
-        charset = match.group(1).decode("ascii", "ignore") if match else "utf-8"
-        try:
-            codecs.lookup(charset)
-        except (LookupError, ValueError):
-            charset = "utf-8"
-    return raw.decode(charset, errors="replace")
+            info = codecs.lookup(encoding)
+            if not getattr(info, "_is_text_encoding", True):
+                continue
+            return raw.decode(encoding, errors="replace")
+        except (LookupError, ValueError, UnicodeError, TypeError):
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
-def _http_get(url, timeout=15, extra_headers=None, attempts=3):
-    """GET a URL with browser-like headers and limited retry/backoff."""
+def _http_get(url, timeout=15, extra_headers=None, attempts=3, allow_loopback=False):
+    """GET a URL with browser-like headers and limited retry/backoff.
+
+    ``allow_loopback`` is only for the user-configured AI endpoint
+    (e.g. a local model server at http://127.0.0.1:11434): job-posting
+    fetches, which follow links/redirects from untrusted pages, never
+    set it.
+    """
     if not is_valid_url(url):
         raise RuntimeError("Enter a full http:// or https:// job-posting URL.")
     if _is_blocked_ip_url(url):
-        raise RuntimeError("Refusing to fetch a non-public IP address:\n" + url)
+        try:
+            initial_host = urlparse(url).hostname
+        except ValueError:
+            initial_host = None
+        if not (allow_loopback and _is_loopback_host(initial_host)):
+            raise RuntimeError("Refusing to fetch a non-public IP address:\n" + url)
 
     headers = dict(BROWSER_HEADERS)
     if extra_headers:
         headers.update(extra_headers)
-    opener = build_opener(_BlockPrivateRedirectHandler())
+    opener = build_opener(
+        _BlockPrivateRedirectHandler(allow_loopback=allow_loopback),
+        HTTPSHandler(context=_ssl_context()))
     last_exc = None
 
     for attempt in range(attempts):
@@ -747,6 +852,14 @@ def _http_get(url, timeout=15, extra_headers=None, attempts=3):
                 delay = NETWORK_RETRY_DELAYS[min(attempt, len(NETWORK_RETRY_DELAYS) - 1)]
                 time.sleep(delay)
                 continue
+            if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                raise RuntimeError(
+                    "The job site's TLS certificate could not be verified "
+                    f"({getattr(exc, 'reason', exc)}). The site's certificate "
+                    "chain may be incomplete or its issuer is not in the "
+                    "app's CA bundle. Try opening the posting in your browser "
+                    "and pasting its text instead."
+                ) from exc
             raise RuntimeError(f"Could not open that URL:\n{exc}") from exc
 
     raise RuntimeError(f"Could not open that URL:\n{last_exc}")
@@ -849,6 +962,40 @@ def fetch_html_text(url, timeout=15, attempts=3):
     return parser.text(), parser.links
 
 
+# Phrases (checked on accent-folded text) that mark a posting page as
+# closed/expired rather than containing a job description. Sending such
+# a page to the AI only yields an empty/refused letter body, so these
+# are detected up front with an actionable message instead.
+_CLOSED_POSTING_PATTERNS = (
+    r"no longer open for applications",
+    r"no longer accepting (applications|submissions)",
+    r"(job|position|vacancy|opening|role|posting|opportunity) (has|is) (expired|closed|filled)(?![-\w])",
+    r"(job|position|vacancy|opening|role|posting|opportunity) has been (filled|closed|expired)(?![-\w])",
+    r"(job|position|vacancy|opening|role|posting|opportunity) is no longer open",
+    r"this (job|position|vacancy|opening|posting).{0,40}(no longer available|expired|closed)(?![-\w])",
+    r"applications are now closed",
+    r"(position|job|vacancy|opening) (closed|expired|filled)(?![-\w])",
+    r"niet langer open",
+    r"niet meer open\s+voor sollicitaties",
+    r"vacature (is|wordt|staat).{0,30}(gesloten|vervuld|verlopen)",
+    r"deze vacature is (gesloten|vervuld|verlopen)",
+    r"sollicitaties zijn gesloten",
+    r"nicht mehr (besetzt|verfugbar)",
+    r"stellenanzeige.{0,40}abgelaufen",
+    r"bewerbungen?.{0,40}geschlossen",
+    r"n'est plus ouvert",
+    r"offre.{0,30}expiree",
+    r"ya no esta disponible",
+    r"vacante (cerrada|ocupada)",
+    r"oferta expirada",
+)
+
+
+def _looks_like_closed_posting(text):
+    folded = fold_loose(text or "")
+    return any(re.search(pattern, folded) for pattern in _CLOSED_POSTING_PATTERNS)
+
+
 def fetch_job_posting(url):
     """Read the posting and, where possible, one or two employer-site pages."""
     main_text = None
@@ -874,6 +1021,17 @@ def fetch_job_posting(url):
                     f"{workday_error}\n\nThe normal page fetch also failed:\n{exc}"
                 ) from exc
             raise
+
+    # Closed check first: a short expired page should get the specific
+    # "closed/expired" message, not the generic too-short one.
+    if _looks_like_closed_posting(main_text):
+        raise RuntimeError(
+            "That posting appears to be closed or expired — the page says the "
+            "vacancy is no longer open, so it contains no job description to "
+            "work from. Open the posting in your browser and paste its "
+            "description into the pasted-text box instead, or use a current "
+            "posting URL."
+        )
 
     if len(main_text) < 200:
         raise RuntimeError(
@@ -992,24 +1150,37 @@ def clean_letter_body(body):
     text = re.sub(r"^```(?:text|markdown)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
     if text.lower().startswith("dear "):
-        first_break = text.find("\n")
-        if first_break != -1:
-            text = text[first_break:].strip()
+        lines = text.splitlines()
+        first_line = lines[0].strip() if lines else ""
+        if len(first_line) <= 80 and first_line.endswith((",", ":")):
+            # Greeting-only first line ("Dear Hiring Team," / "Dear Dr.
+            # Smith:"): drop just that line, keeping every paragraph.
+            text = "\n".join(lines[1:]).strip()
         else:
-            # One-paragraph body: drop a leading "Dear X, " salutation
-            # (up to the first comma) so it is not duplicated in the DOCX.
+            # Inline salutation ("Dear Hiring Team, I am writing..."):
+            # drop up to the first comma. Honorific/initial periods in
+            # the salutation ("Dr. J. Smith") are allowed (at most 3).
             comma = text.find(", ")
-            if 0 < comma <= 80 and "." not in text[:comma]:
+            if 0 < comma <= 80 and text[:comma].count(". ") <= 3 and "!" not in text[:comma]:
                 text = text[comma + 2:].strip()
-    # Strip a sign-off only when it sits in the trailing signature block
-    # (at most two non-empty lines after it: a name/title). A mid-letter
-    # "kind regards to our customers, ..." must not truncate the letter.
+    # Strip a sign-off only when it heads a trailing signature block:
+    # short, non-sentence lines (name / title / email / phone). A
+    # mid-letter "kind regards to our customers, ..." followed by a real
+    # sentence must not truncate the letter.
     lines = text.splitlines()
     signoff = re.compile(r"^\s*(yours sincerely|sincerely|kind regards|best regards)\b", re.IGNORECASE)
+
+    def _signature_like(line):
+        stripped = line.strip()
+        return len(stripped) <= 60 and not stripped.endswith((".", "!", "?"))
+
     for i, line in enumerate(lines):
-        if signoff.match(line) and i > 0 and len(line.strip()) <= 40:
+        if signoff.match(line) and i > 0 and len(line.strip()) <= 60:
             trailing = [ln for ln in lines[i + 1:] if ln.strip()]
-            if len(trailing) <= 2:
+            if trailing and len(trailing) <= 4 and all(_signature_like(ln) for ln in trailing):
+                text = "\n".join(lines[:i]).strip()
+                break
+            if not trailing:
                 text = "\n".join(lines[:i]).strip()
                 break
     return text.strip()
@@ -1040,6 +1211,37 @@ GENERIC_RECIPIENT_NAMES = frozenset({
 })
 
 
+def _extract_letter_body(data):
+    """Pull the letter body out of an AI reply, tolerating shape drift.
+
+    The prompt asks for a ``body`` string, but models sometimes use an
+    alternate key, return a list of paragraphs/items, or nest the text
+    under body/text/content. Containers are recursed into — never
+    stringified, which would leak Python reprs into the letter.
+    """
+    def _text_from(value):
+        if isinstance(value, dict):
+            for key in ("body", "text", "content", "paragraphs",
+                        "letter_body", "cover_letter", "letter"):
+                if key in value:
+                    found = _text_from(value[key])
+                    if found:
+                        return found
+            return ""
+        if isinstance(value, (list, tuple)):
+            parts = [_text_from(item) for item in value]
+            return "\n\n".join(p for p in parts if p)
+        if isinstance(value, str) and value.strip():
+            return value
+        return ""
+
+    for key in ("body", "letter_body", "cover_letter", "letter", "text"):
+        found = _text_from(data.get(key))
+        if found:
+            return found
+    return ""
+
+
 def normalize_ai_result(data):
     company = _clean_ai_text(data.get("company_name"))
     recipient = _clean_ai_text(data.get("recipient_name") or data.get("recipient") or company)
@@ -1049,7 +1251,7 @@ def normalize_ai_result(data):
         # company (a substring test misclassifies e.g. a person named
         # "Michelle Shell" at company "Shell").
         recipient_type = ("company" if company
-                          and recipient.casefold().strip(".,") == company.casefold()
+                          and recipient.casefold().strip(".,") == company.casefold().strip(".,")
                           else "person")
     if not recipient:
         recipient = company or "Hiring Team"
@@ -1064,9 +1266,13 @@ def normalize_ai_result(data):
         recipient = company
         recipient_type = "company"
 
-    body = clean_letter_body(data.get("body"))
+    body = clean_letter_body(_extract_letter_body(data))
     if not body:
-        raise RuntimeError("The AI response did not include a letter body.")
+        raise RuntimeError(
+            "The AI response did not include a letter body. The posting text "
+            "may have been closed/empty, or the model returned an unexpected "
+            "format — try again, or paste the job description text instead."
+        )
 
     return {
         "company": company,
@@ -1091,7 +1297,7 @@ def cover_salutation(result):
     generic_endings = (
         "team", "teams", "department", "departments", "recruitment",
         "talent acquisition", "hiring manager", "hiring managers",
-        "recruiter", "recruiters",
+        "recruiter", "recruiters", "human resources", "hr",
     )
     if any(lower == ending or lower.endswith(" " + ending) for ending in generic_endings):
         return f"Dear {recipient},"
@@ -1136,10 +1342,18 @@ def _model_score(model_id):
     return score
 
 
+def _normalize_ai_base_url(base_url):
+    """Canonical AI base URL: no trailing slash or /chat/completions suffix."""
+    url = str(base_url or "").strip().rstrip("/")
+    if url.lower().endswith("/chat/completions"):
+        url = url[: -len("/chat/completions")].rstrip("/")
+    return url
+
+
 def fetch_available_models(config):
     """Fetch available model IDs from an OpenAI-compatible /models endpoint."""
     api_key = str(config.get("api_key") or "").strip()
-    base_url = str(config.get("base_url") or DEFAULT_AI_CONFIG["base_url"]).rstrip("/")
+    base_url = _normalize_ai_base_url(config.get("base_url") or DEFAULT_AI_CONFIG["base_url"])
     # Key the cache by endpoint *and* a hash of the API key: different
     # keys/accounts on the same provider can see different model lists.
     key_digest = hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
@@ -1150,6 +1364,10 @@ def fetch_available_models(config):
     if cached and time.time() - cached["time"] < MODEL_CACHE_TTL_SECONDS:
         return list(cached["models"])
 
+    try:
+        allow_loopback = _is_loopback_host(urlparse(base_url).hostname)
+    except ValueError:
+        allow_loopback = False
     raw, headers = _http_get(
         base_url + "/models",
         timeout=15,
@@ -1158,6 +1376,7 @@ def fetch_available_models(config):
             "Accept": "application/json, text/plain, */*",
         },
         attempts=2,
+        allow_loopback=allow_loopback,
     )
     try:
         data = json.loads(_decode_response_text(raw, headers))
@@ -1230,19 +1449,17 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
             "No AI API key is set. Open user_data/ai_settings.json and add your key."
         )
 
-    base_url = str(config.get("base_url") or DEFAULT_AI_CONFIG["base_url"]).strip().rstrip("/")
+    base_url = _normalize_ai_base_url(config.get("base_url") or DEFAULT_AI_CONFIG["base_url"])
     parsed_base = urlparse(base_url)
     try:
         base_host = (parsed_base.hostname or "").lower()
     except ValueError:
         base_host = ""
-    if parsed_base.scheme.lower() != "https" and base_host not in ("localhost", "127.0.0.1", "::1"):
+    if parsed_base.scheme.lower() != "https" and not _is_loopback_host(base_host):
         raise RuntimeError(
             "The AI base URL must use https (plain http is only allowed for localhost), "
             "or the API key would be sent unencrypted. Check user_data/ai_settings.json."
         )
-    if base_url.lower().endswith("/chat/completions"):
-        base_url = base_url[: -len("/chat/completions")].rstrip("/")
     candidates, model_note = _model_candidates(config)
     endpoint = base_url + "/chat/completions"
     model = candidates[0]
@@ -1267,7 +1484,7 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
     )
 
     def _strip_delimiters(text):
-        return re.sub(r"</?(?:cv_data|job_data)>", "[removed]", str(text), flags=re.IGNORECASE)
+        return re.sub(r"</?\s*(?:cv_data|job_data)\b[^>]*>", "[removed]", str(text), flags=re.IGNORECASE)
 
     user_payload = (
         f"CURRENT DATE: {datetime.now().strftime('%B')} {datetime.now().day}, {datetime.now().year}\n\n"
@@ -1308,14 +1525,14 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
             method="POST",
         )
         try:
-            with urlopen(request, timeout=120) as response:
+            with urlopen(request, timeout=120, context=_ssl_context()) as response:
                 raw_response = response.read(2_000_000).decode("utf-8", errors="replace")
         except HTTPError as exc:
             try:
                 detail = exc.read().decode("utf-8", errors="replace")[:1000]
             except Exception:
                 detail = ""
-            if exc.code in (403, 404, 429, 500, 502, 503) and attempt < len(candidates) - 1:
+            if exc.code in (403, 404, 408, 429, 500, 502, 503, 504) and attempt < len(candidates) - 1:
                 continue
             if exc.code == 429:
                 raise RuntimeError(
@@ -1330,6 +1547,12 @@ def call_ai_for_letter(prompt, cv_text, job_text, config):
                 ) from exc
             raise RuntimeError(f"The AI API returned {exc.code}:\n{detail}") from exc
         except (URLError, TimeoutError, OSError) as exc:
+            if isinstance(getattr(exc, "reason", None), ssl.SSLCertVerificationError):
+                raise RuntimeError(
+                    "The AI provider's TLS certificate could not be verified "
+                    f"({getattr(exc, 'reason', exc)}). Check the base URL in "
+                    "user_data/ai_settings.json."
+                ) from exc
             raise RuntimeError(f"Could not reach the AI API:\n{exc}") from exc
         if attempt > 0:
             effective_model_note = f"Auto-selected model: {model} (earlier candidate unavailable)"
@@ -1397,7 +1620,9 @@ def _build_docx_paragraph(original_paragraph_xml, text):
     runs = []
     for i, line in enumerate(normalized.split("\n")):
         if i:
-            runs.append("<w:br/>")
+            # A break must be run content (<w:r><w:br/></w:r>), not a
+            # bare child of <w:p> (schema-invalid in OOXML).
+            runs.append(f"<w:r>{rpr}<w:br/></w:r>")
         runs.append(
             f'<w:r>{rpr}<w:t xml:space="preserve">{html.escape(line, quote=False)}</w:t></w:r>'
         )
@@ -1414,6 +1639,43 @@ def _replace_docx_detail(xml, marker, value):
     """
     para_pattern = re.compile(r"<w:p\b[^>]*>.*?</w:p>", re.DOTALL)
 
+    def _replace_across_runs(paragraph_xml):
+        """Replace the marker across split <w:t> runs, in place.
+
+        Maps the marker's offsets in the concatenated visible text back
+        to each run, so hyperlink/tab/sibling-run structure survives
+        even when Word split the placeholder across runs.
+        """
+        matches = list(re.finditer(r"<w:t[^>]*>(.*?)</w:t>", paragraph_xml, re.DOTALL))
+        nodes = []
+        pos = 0
+        for m in matches:
+            node_text = html.unescape(m.group(1))
+            nodes.append({"start": pos, "end": pos + len(node_text),
+                          "inner_start": m.start(1), "inner_end": m.end(1),
+                          "text": node_text, "new": node_text})
+            pos += len(node_text)
+        visible = "".join(n["text"] for n in nodes)
+        starts = [m.start() for m in re.finditer(re.escape(marker), visible)]
+        if not starts:
+            return _build_docx_paragraph(paragraph_xml, visible.replace(marker, value))
+        for occ_start in reversed(starts):
+            occ_end = occ_start + len(marker)
+            first = True
+            for node in nodes:
+                if node["end"] <= occ_start or node["start"] >= occ_end:
+                    continue
+                local_s = max(occ_start, node["start"]) - node["start"]
+                local_e = min(occ_end, node["end"]) - node["start"]
+                insertion = value if first else ""
+                first = False
+                node["new"] = node["new"][:local_s] + insertion + node["new"][local_e:]
+        result = paragraph_xml
+        for node in reversed(nodes):
+            new_inner = html.escape(node["new"], quote=False)
+            result = result[:node["inner_start"]] + new_inner + result[node["inner_end"]:]
+        return result
+
     def _repl(match):
         paragraph_xml = match.group(0)
         visible = _docx_paragraph_text(paragraph_xml)
@@ -1424,7 +1686,7 @@ def _replace_docx_detail(xml, marker, value):
             # hyperlink): swap the text in place so the hyperlink, its
             # styling, and any sibling runs/tabs are preserved.
             return paragraph_xml.replace(marker, html.escape(value, quote=False))
-        return _build_docx_paragraph(paragraph_xml, visible.replace(marker, value))
+        return _replace_across_runs(paragraph_xml)
 
     return para_pattern.sub(_repl, xml)
 
@@ -1632,7 +1894,11 @@ def _csv_safe_cell(value):
     quote forces text interpretation in those apps.
     """
     text = "" if value is None else str(value)
-    if text[:1] in ("=", "+", "-", "@", "|", "%") or text.startswith(("\t", "\r")):
+    # Spreadsheet importers trim leading whitespace/control chars before
+    # deciding a cell is a formula, so check the first non-whitespace
+    # character (space/tab/CR/LF/VT/FF/NBSP) as well as the raw first char.
+    stripped = text.lstrip(" \t\r\n\x0b\x0c\u00a0")
+    if stripped[:1] in ("=", "+", "-", "@", "|", "%"):
         return "'" + text
     return text
 

@@ -1,6 +1,6 @@
 @echo off
 rem Job Tracker - run from source without PyInstaller (Windows).
-rem Creates a local .venv, installs the one runtime dependency (PyMuPDF),
+rem Creates a local .venv, installs the runtime dependencies (PyMuPDF, certifi),
 rem then starts the app. Double-click this file; no build step needed.
 setlocal
 cd /d "%~dp0"

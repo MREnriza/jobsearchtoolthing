@@ -402,6 +402,107 @@ class ReviewFixTests(unittest.TestCase):
             c.extract_pdf_text(path)
 
 
+class Audit2Tests(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix="jt_audit2_"))
+        c._MODEL_CACHE.clear()
+
+    def test_localhost_names_blocked(self):
+        self.assertTrue(c._is_blocked_ip_url("http://localhost/x"))
+        self.assertTrue(c._is_blocked_ip_url("http://foo.localhost./x"))
+        self.assertTrue(c._is_loopback_host("localhost"))
+        self.assertTrue(c._is_loopback_host("127.0.0.1"))
+        self.assertFalse(c._is_loopback_host("example.com"))
+
+    def test_fetch_models_allows_loopback_and_normalises_chat_suffix(self):
+        seen = {}
+        class FakeHeaders:
+            def get_content_charset(self): return None
+        def fake_get(url, **kw):
+            seen["url"] = url; seen["kw"] = kw
+            return json.dumps({"data": [{"id": "local-model"}]}).encode(), FakeHeaders()
+        config = {"api_key": "k", "base_url": "http://127.0.0.1:11434/v1/chat/completions",
+                  "model": "auto"}
+        with mock.patch.object(c, "_http_get", side_effect=fake_get):
+            models = c.fetch_available_models(config)
+        self.assertEqual(models, ["local-model"])
+        self.assertEqual(seen["url"], "http://127.0.0.1:11434/v1/models")
+        self.assertTrue(seen["kw"]["allow_loopback"])
+
+    def test_clean_letter_body_preserves_first_paragraph(self):
+        body = "Dear Hiring Team, I am excited to apply for the role.\n\nSecond paragraph here."
+        self.assertEqual(c.clean_letter_body(body),
+                         "I am excited to apply for the role.\n\nSecond paragraph here.")
+
+    def test_clean_letter_body_dr_salutation(self):
+        self.assertEqual(c.clean_letter_body("Dear Dr. J. Smith, I am writing to apply."),
+                         "I am writing to apply.")
+
+    def test_clean_letter_body_signature_block(self):
+        body = "Body.\n\nKind regards,\nJane Smith\nSoftware Engineer\njane@company.nl"
+        self.assertEqual(c.clean_letter_body(body), "Body.")
+        body2 = "Body para.\n\nKind regards to the team,\nA final substantive sentence about the role."
+        self.assertEqual(c.clean_letter_body(body2), body2)
+
+    def test_docx_split_run_placeholder_preserves_hyperlink(self):
+        para = ('<w:p><w:hyperlink r:id="rId4"><w:r><w:t>[your.email@</w:t></w:r>'
+                '<w:r><w:t>example.com]</w:t></w:r></w:hyperlink>'
+                '<w:r><w:tab/></w:r></w:p>')
+        out = c._replace_docx_detail(para, "[your.email@example.com]", "jane@company.nl")
+        self.assertIn("<w:hyperlink", out)
+        self.assertIn("<w:tab/>", out)
+        self.assertIn("jane@company.nl", out)
+        self.assertNotIn("[your.email@", out)
+
+    def test_docx_break_is_inside_run(self):
+        tmp = Path(tempfile.mkdtemp(prefix="jt_docx_test_"))
+        out = tmp / "letter.docx"
+        c.write_filled_docx(c.COVER_TEMPLATE_FILE, out, "December 16, 2026",
+                            "Dear ASML Hiring Team,", "Line one.\nLine two.",
+                            user_details=VALID_DETAILS)
+        with zipfile.ZipFile(out) as z:
+            xml = z.read("word/document.xml").decode("utf-8")
+        self.assertIn("<w:br/></w:r>", xml)
+        self.assertNotIn("</w:r><w:br/>", xml)
+
+    def test_decode_response_text_non_text_codec_falls_back(self):
+        class FakeHeaders:
+            def get_content_charset(self): return "zip"
+        self.assertEqual(c._decode_response_text("café".encode("utf-8"), FakeHeaders()), "café")
+
+    def test_bomless_utf16_csv(self):
+        path = self.dir / "u16.csv"
+        path.write_bytes("Job Role,Company\nDev,Acme\n".encode("utf-16-le"))
+        rows, _ = c.read_applications(path)
+        self.assertEqual(rows[0]["company"], "Acme")
+
+    def test_csv_safe_cell_leading_whitespace(self):
+        self.assertTrue(c._csv_safe_cell(" =SUM(A1)").startswith("'"))
+        self.assertTrue(c._csv_safe_cell("\u00a0=SUM(A1)").startswith("'"))
+
+    def test_html_parser_intraword_and_button_spacing(self):
+        p = c._PageTextParser("https://example.com/")
+        p.feed("<strong>Soft</strong>ware Engineer")
+        self.assertEqual(p.text(), "Software Engineer")
+        p2 = c._PageTextParser("https://example.com/")
+        p2.feed("<button>Apply</button><button>Now</button>")
+        self.assertEqual(p2.text(), "Apply Now")
+
+    def test_recipient_company_trailing_period_and_hr_salutation(self):
+        result = c.normalize_ai_result({
+            "company_name": "ASML.", "recipient_name": "ASML", "body": "Body text."})
+        self.assertEqual(result["recipient_type"], "company")
+        self.assertEqual(
+            c.cover_salutation({"recipient": "ASML HR", "recipient_type": "company"}),
+            "Dear ASML HR,")
+
+    def test_body_extraction_nested_shapes(self):
+        self.assertEqual(c._extract_letter_body({"body": [{"text": "Hello para"}]}), "Hello para")
+        self.assertEqual(
+            c._extract_letter_body({"body": {"content": "Nested para"}}), "Nested para")
+        self.assertEqual(c._extract_letter_body({"body": {"body": ["P1", "P2"]}}), "P1\n\nP2")
+
+
 class AiCallTests(unittest.TestCase):
     """call_ai_for_letter candidate fallthrough, driven by a fake urlopen."""
 
@@ -416,7 +517,7 @@ class AiCallTests(unittest.TestCase):
             return False
 
     def _fake_urlopen(self, seen):
-        def fake(request, timeout=None):
+        def fake(request, timeout=None, context=None):
             body = json.loads(request.data.decode("utf-8"))
             seen.append({"url": request.full_url, "model": body["model"],
                          "payload": body})
@@ -461,6 +562,74 @@ class AiCallTests(unittest.TestCase):
             candidates, note = c._model_candidates(groq)
         self.assertEqual(candidates, [c.AUTO_FALLBACK_MODEL])
         self.assertIn("lookup failed", note)
+
+
+class ClosedPostingTests(unittest.TestCase):
+    def test_detects_expired_postings_multilingual(self):
+        self.assertTrue(c._looks_like_closed_posting(
+            "Het spijt ons. De vacature waarop je probeert te solliciteren "
+            "staat niet langer open voor sollicitaties."))
+        self.assertTrue(c._looks_like_closed_posting(
+            "This job has expired. Thank you for your interest."))
+        self.assertTrue(c._looks_like_closed_posting(
+            "This position is no longer available at our company."))
+
+    def test_open_posting_not_flagged(self):
+        text = ("Join our closed-loop billing team. Applications are welcome "
+                "until Friday. We are hiring a product owner now.")
+        self.assertFalse(c._looks_like_closed_posting(text))
+        self.assertFalse(c._looks_like_closed_posting(
+            "This role is closed-loop focused and deals with billing systems."))
+
+    def test_fetch_job_posting_rejects_expired_page_before_ai(self):
+        expired = ("Junior Product Owner vacature | DHL Group\n\n"
+                   "Het spijt ons. De vacature waarop je probeert te solliciteren "
+                   "staat niet langer open voor sollicitaties.\n\n" + "footer text " * 40)
+        with mock.patch.object(c, "fetch_workday_posting", return_value=None), \
+             mock.patch.object(c, "fetch_html_text", return_value=(expired, [])):
+            with self.assertRaisesRegex(RuntimeError, "closed or expired"):
+                c.fetch_job_posting("https://careers.example.com/job/1")
+
+    def test_resolve_job_text_falls_back_to_pasted_when_url_unusable(self):
+        with mock.patch.object(c, "fetch_job_posting", side_effect=RuntimeError("closed")):
+            self.assertEqual(
+                c.resolve_job_text("https://example.com/job/1", "  Pasted description here.  "),
+                "Pasted description here.")
+
+    def test_normalize_accepts_alternate_body_shapes(self):
+        by_key = c.normalize_ai_result({"company_name": "ASML", "letter_body": "Body via letter_body."})
+        self.assertEqual(by_key["body"], "Body via letter_body.")
+        by_list = c.normalize_ai_result({"company_name": "ASML", "body": ["Para one.", "Para two."]})
+        self.assertEqual(by_list["body"], "Para one.\n\nPara two.")
+
+
+class SslContextTests(unittest.TestCase):
+    def test_ssl_context_is_cached_singleton(self):
+        import ssl as ssl_module
+        first = c._ssl_context()
+        self.assertIsInstance(first, ssl_module.SSLContext)
+        self.assertIs(first, c._ssl_context())
+
+    def test_http_get_certificate_error_has_friendly_message(self):
+        import ssl as ssl_module
+        from urllib.error import URLError
+        from urllib.request import HTTPSHandler
+
+        seen_handlers = []
+
+        class FakeOpener:
+            def open(self, request, timeout=None):
+                raise URLError(ssl_module.SSLCertVerificationError(
+                    "unable to get local issuer certificate"))
+
+        def fake_build_opener(*handlers):
+            seen_handlers.extend(handlers)
+            return FakeOpener()
+
+        with mock.patch.object(c, "build_opener", side_effect=fake_build_opener):
+            with self.assertRaisesRegex(RuntimeError, "TLS certificate could not be verified"):
+                c._http_get("https://careers.example.com/job/1", attempts=1)
+        self.assertTrue(any(isinstance(h, HTTPSHandler) for h in seen_handlers))
 
 
 if __name__ == "__main__":
