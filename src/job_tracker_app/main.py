@@ -54,8 +54,8 @@ class JobTrackerApp(ttk.Frame):
         self.page_container.grid_propagate(False)
 
         self.job_tab = JobTrackerTab(self.page_container, root=self.root)
-        self.companies_tab = CompaniesTab(self.page_container, root=self.root)
-        self.cover_letter_tab = CoverLetterTab(self.page_container, root=self.root)
+        self.companies_tab = CompaniesTab(self.page_container)
+        self.cover_letter_tab = CoverLetterTab(self.page_container)
         self.active_tab_name = None
 
         # show initial tab after layout so size is known
@@ -210,7 +210,10 @@ class JobTrackerApp(ttk.Frame):
                               ("disabled", SURFACE_HOVER)],
                   foreground=[("disabled", "#A19F9D")])
 
-        # Data grid: white rows, near-white header, tinted selection row.
+        # Data grid: white rows, near-white header. Selection is shown by
+        # bold text (a treeview tag in the Job Tracking tab), *not* by
+        # recolouring the row, so a selected row keeps its status colour
+        # and a status change stays visible while the row is selected.
         style.configure("Treeview",
                         background=SURFACE,
                         fieldbackground=SURFACE,
@@ -229,9 +232,11 @@ class JobTrackerApp(ttk.Frame):
                         font=(FONT_SEMIBOLD, 9))
         style.map("Treeview.Heading",
                   background=[("active", SURFACE_HOVER), ("pressed", SURFACE_PRESSED)])
-        style.map("Treeview",
-                  background=[("selected", ACCENT_SOFT)],
-                  foreground=[("selected", TEXT)])
+        # Clear the theme's selected-state map (clam otherwise recolours
+        # selected rows and overrides the per-status row tags). With no
+        # map entry, selected rows keep their tag colours; the bold
+        # "selected_row" tag marks them instead.
+        style.map("Treeview", background=[], foreground=[])
 
         # Slim, flat scrollbars on a near-white trough.
         style.configure("Vertical.TScrollbar", gripcount=0, background="#C8C8C8",

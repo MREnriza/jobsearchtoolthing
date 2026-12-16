@@ -65,12 +65,13 @@ class CoverLetterTab(ttk.Frame):
 
     CV_WATCH_INTERVAL_MS = 2000
 
-    def __init__(self, parent, root):
+    def __init__(self, parent):
         super().__init__(parent)
 
         self.url_var = tk.StringVar()
         self.status_var = tk.StringVar(value="Ready.")
         self.busy = False
+        self._cv_import_busy = False
         self._cv_ready = False
         self._ai_ready = False
         self._ai_note = "AI settings are not ready."
@@ -83,6 +84,7 @@ class CoverLetterTab(ttk.Frame):
         self._api_key_tooltip = None
         self._api_key_tooltip_job = None
         self._wheel_bound = False
+        self._wheel_funcids = {}
 
         # Contact details for the letterhead, loaded from
         # user_data/user_details.json; validation/saving lives in app_core.
@@ -395,20 +397,33 @@ class CoverLetterTab(ttk.Frame):
     def _on_mousewheel_bind_all(self):
         if self._wheel_bound:
             return
-        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
-        self.canvas.bind_all("<Button-4>", self._on_mousewheel_linux, add="+")
-        self.canvas.bind_all("<Button-5>", self._on_mousewheel_linux, add="+")
+        # Keep the funcids from bind_all so unbinding removes only this
+        # tab's handlers (a bare unbind_all would delete every tab's).
+        self._wheel_funcids = {
+            "<MouseWheel>": self.canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+"),
+            "<Button-4>": self.canvas.bind_all("<Button-4>", self._on_mousewheel_linux, add="+"),
+            "<Button-5>": self.canvas.bind_all("<Button-5>", self._on_mousewheel_linux, add="+"),
+        }
         self._wheel_bound = True
 
     def _on_mousewheel_unbind_all(self):
         if not getattr(self, "_wheel_bound", False):
             return
-        try:
-            self.canvas.unbind_all("<MouseWheel>")
-            self.canvas.unbind_all("<Button-4>")
-            self.canvas.unbind_all("<Button-5>")
-        except tk.TclError:
-            pass
+        for sequence, funcid in getattr(self, "_wheel_funcids", {}).items():
+            try:
+                # Misc.unbind_all() has no funcid form in this Python, so
+                # remove just our script via the same _unbind helper
+                # Misc.unbind() uses for widget bindings. It must be
+                # called on the root (owner of the bind_all callback
+                # registry), or the funcid lingers and root.destroy()
+                # tries to delete it a second time.
+                self._root()._unbind(("bind", "all", sequence), funcid)
+            except Exception:
+                try:
+                    self.canvas.unbind_all(sequence)
+                except tk.TclError:
+                    pass
+        self._wheel_funcids = {}
         self._wheel_bound = False
 
     @staticmethod
@@ -464,8 +479,10 @@ class CoverLetterTab(ttk.Frame):
 
     def refresh(self):
         self._sync_details_ui()
-        self._refresh_cv_state()
+        # Check the AI config before the CV state recomputes the default
+        # status, so that status never describes a stale API-key state.
         self._check_ai_config()
+        self._refresh_cv_state()
         self._update_generate_state()
 
     def _set_status(self, text, color=MUTED, *, is_default=False, disclaimer=False):
@@ -490,6 +507,9 @@ class CoverLetterTab(ttk.Frame):
             return
         # Use the signature cached by _refresh_cv_state/_watch_cv_folder
         # instead of rescanning the CV folder on every keystroke.
+        if self._cv_signature == ("__unreadable__",):
+            self._set_status("Could not read the CV folder (see above).", DANGER, is_default=True)
+            return
         cv_count = len(self._cv_signature or ())
         if cv_count != 1:
             self._set_status(
@@ -504,9 +524,10 @@ class CoverLetterTab(ttk.Frame):
         elif not self._ai_ready:
             self._set_status(self._ai_note, DANGER, is_default=True)
         elif self._job_input_error():
+            job_error = self._job_input_error()
             self._set_status(
-                self._job_input_error(),
-                DANGER if (self.url_var.get().strip() or self._job_description_text()) else MUTED,
+                job_error,
+                DANGER if (self.url_var.get().strip() or self._has_job_description_text()) else MUTED,
                 is_default=True,
             )
         else:
@@ -602,6 +623,10 @@ class CoverLetterTab(ttk.Frame):
             cv_files = find_cv_files()
         except OSError as exc:
             self._cv_ready = False
+            # Sentinel signature: differs from any real listing, so the
+            # watcher retries once access is restored instead of pinning
+            # the previous (stale) signature forever.
+            self._cv_signature = ("__unreadable__",)
             self._clear_cv_state()
             tk.Label(
                 self.cv_state_frame,
@@ -705,7 +730,11 @@ class CoverLetterTab(ttk.Frame):
             ).pack(anchor="w", pady=(10, 0))
 
         self._update_generate_state()
-        self._default_status()
+        # Only recompute the *default* status: a terminal status (e.g.
+        # the "Created: ..." success message + disclaimer) must survive
+        # a CV-folder refresh instead of being silently replaced.
+        if self._status_is_default and not self.busy:
+            self._default_status()
 
     def _watch_cv_folder(self):
         try:
@@ -714,10 +743,16 @@ class CoverLetterTab(ttk.Frame):
             try:
                 signature = tuple(p.name for p in find_cv_files())
             except OSError:
-                signature = self._cv_signature
+                signature = ("__unreadable__",)
             if signature != self._cv_signature:
                 self._refresh_cv_state()
-            self.after(self.CV_WATCH_INTERVAL_MS, self._watch_cv_folder)
+        except tk.TclError:
+            pass
+        # Always reschedule while we still exist, even if this round
+        # raised: a transient Tcl/OS error must not kill the watcher.
+        try:
+            if self.winfo_exists():
+                self.after(self.CV_WATCH_INTERVAL_MS, self._watch_cv_folder)
         except tk.TclError:
             pass
 
@@ -785,6 +820,16 @@ class CoverLetterTab(ttk.Frame):
     def _show_api_key_tooltip(self):
         self._api_key_tooltip_job = None
         if self._api_key_tooltip is not None:
+            try:
+                if self._api_key_tooltip.winfo_exists():
+                    return
+            except tk.TclError:
+                pass
+            self._api_key_tooltip = None  # stale reference to a destroyed tooltip
+        try:
+            if not self.check_api_key_button.winfo_ismapped():
+                return  # tab hidden since the timer was scheduled
+        except tk.TclError:
             return
         try:
             # To the right of the button, over the actions row's empty space,
@@ -798,6 +843,9 @@ class CoverLetterTab(ttk.Frame):
         except tk.TclError:
             return
         tooltip = tk.Toplevel(self)
+        # Reference it immediately, so a failure building the label below
+        # cannot orphan a borderless on-screen window.
+        self._api_key_tooltip = tooltip
         tooltip.wm_overrideredirect(True)
         tooltip.wm_geometry(f"+{x}+{y}")
         tk.Label(
@@ -831,9 +879,20 @@ class CoverLetterTab(ttk.Frame):
                 "Job posting URL: enter a full http:// or https:// URL, "
                 "or clear it to use the pasted description alone."
             )
-        if not url and not self._job_description_text():
+        if not url and not self._has_job_description_text():
             return "Paste a job-posting URL and/or the job description, then generate the letter."
         return ""
+
+    def _has_job_description_text(self):
+        """True if the pasted-description box holds any non-whitespace.
+
+        Uses a Text-widget search instead of extracting the whole
+        document, so validation on every keystroke stays cheap no
+        matter how much text has been pasted.
+        """
+        if not hasattr(self, "job_description_text"):
+            return False
+        return bool(self.job_description_text.search(r"\S", "1.0", "end", regexp=True))
 
     def _on_url_changed(self):
         self._update_generate_state()
@@ -888,11 +947,18 @@ class CoverLetterTab(ttk.Frame):
             and self._ai_ready
             and job_ready
             and not self.busy
+            and not self._cv_import_busy
         )
         self.generate_button.configure(state="normal" if can_generate else "disabled")
 
     def _import_cv(self):
-        if find_cv_files():
+        try:
+            existing = find_cv_files()
+        except Exception as exc:
+            messagebox.showerror(
+                APP_TITLE, f"Could not read the CV folder:\n{exc}", parent=self)
+            return
+        if existing:
             self._refresh_cv_state()
             messagebox.showinfo(
                 APP_TITLE,
@@ -914,18 +980,37 @@ class CoverLetterTab(ttk.Frame):
             return
 
         self._set_status("Checking CV PDF…", ACCENT)
+        self._cv_import_busy = True
+        self._progress_queue = queue.Queue()
+        result_queue = self._progress_queue
+
+        def _work():
+            try:
+                extract_pdf_text(source_path)
+                ensure_cover_directories()
+                # Re-check immediately before copying: a CV added
+                # externally while the file dialog was open must not be
+                # silently overwritten (or joined by a second PDF).
+                if find_cv_files():
+                    raise RuntimeError(
+                        "A CV appeared in user_data/userCV while importing. "
+                        "Remove it first to import another one."
+                    )
+                destination = USER_CV_DIR / source_path.name
+                shutil.copy2(source_path, destination)
+            except Exception as exc:
+                result_queue.put(("cv_import_error", exc))
+            else:
+                result_queue.put(("cv_imported", destination.name))
+
         try:
-            extract_pdf_text(source_path)
-            ensure_cover_directories()
-            destination = USER_CV_DIR / source_path.name
-            shutil.copy2(source_path, destination)
+            threading.Thread(target=_work, daemon=True).start()
         except Exception as exc:
+            self._cv_import_busy = False
             self._set_status("CV import failed.", DANGER)
             messagebox.showerror(APP_TITLE, f"Could not import that CV:\n{exc}", parent=self)
             return
-
-        self.refresh()
-        self._set_status(f"CV imported: {destination.name}", SUCCESS)
+        self.after(100, self._poll_worker)
 
     def _generate(self):
         url = self.url_var.get().strip()
@@ -964,7 +1049,15 @@ class CoverLetterTab(ttk.Frame):
             args=(url, job_description, self._details_values()),
             daemon=True,
         )
-        thread.start()
+        try:
+            thread.start()
+        except Exception as exc:
+            self.busy = False
+            self._set_status("Cover-letter creation failed.", DANGER)
+            self._update_generate_state()
+            messagebox.showerror(
+                APP_TITLE, f"Could not start cover-letter creation:\n{exc}", parent=self)
+            return
         self.after(100, self._poll_worker)
 
     def _worker(self, url, job_description, user_details):
@@ -985,38 +1078,72 @@ class CoverLetterTab(ttk.Frame):
 
     def _poll_worker(self):
         try:
-            while True:
-                kind, payload = self._progress_queue.get_nowait()
-                if kind == "progress":
-                    self._set_status(str(payload), ACCENT)
-                elif kind == "error":
-                    self.busy = False
-                    self._set_status("Cover-letter creation failed.", DANGER)
-                    self._update_generate_state()
-                    messagebox.showerror(
-                        APP_TITLE,
-                        f"Cover-letter creation failed:\n{payload}",
-                        parent=self,
-                    )
-                elif kind == "done":
-                    docx_path, result = payload
-                    self.busy = False
-                    self._last_docx = Path(docx_path)
-                    self.open_docx_button.configure(state="normal")
-                    self._update_generate_state()
-                    model_note = result.get("model_note") or result.get("model") or ""
-                    status = (
-                        f"Created: {self._last_docx.name}\n"
-                        f"Prepared for {cover_salutation(result)}."
-                    )
-                    if model_note:
-                        status += f"\n{model_note}"
-                    self._set_status(status, SUCCESS, disclaimer=True)
-        except queue.Empty:
-            pass
+            try:
+                while True:
+                    kind, payload = self._progress_queue.get_nowait()
+                    if kind == "progress":
+                        self._set_status(str(payload), ACCENT)
+                    elif kind == "error":
+                        self.busy = False
+                        self._set_status("Cover-letter creation failed.", DANGER)
+                        self._update_generate_state()
+                        messagebox.showerror(
+                            APP_TITLE,
+                            f"Cover-letter creation failed:\n{payload}",
+                            parent=self,
+                        )
+                    elif kind == "done":
+                        docx_path, result = payload
+                        self.busy = False
+                        self._last_docx = Path(docx_path)
+                        self.open_docx_button.configure(state="normal")
+                        self._update_generate_state()
+                        model_note = result.get("model_note") or result.get("model") or ""
+                        status = (
+                            f"Created: {self._last_docx.name}\n"
+                            f"Prepared for {cover_salutation(result)}."
+                        )
+                        if model_note:
+                            status += f"\n{model_note}"
+                        self._set_status(status, SUCCESS, disclaimer=True)
+                    elif kind == "cv_imported":
+                        self._cv_import_busy = False
+                        self.refresh()
+                        if self._cv_ready:
+                            self._set_status(f"CV imported: {payload}", SUCCESS)
+                        else:
+                            self._status_is_default = True
+                            self._default_status()
+                    elif kind == "cv_import_error":
+                        self._cv_import_busy = False
+                        self._set_status("CV import failed.", DANGER)
+                        self._update_generate_state()
+                        messagebox.showerror(
+                            APP_TITLE,
+                            f"Could not import that CV:\n{payload}",
+                            parent=self,
+                        )
+            except queue.Empty:
+                pass
+        except Exception as exc:
+            # Never wedge the tab in "busy" because handling one poll
+            # round raised: clear the flags and surface the failure.
+            self.busy = False
+            self._cv_import_busy = False
+            try:
+                self._set_status("Cover-letter creation failed.", DANGER)
+                self._update_generate_state()
+                messagebox.showerror(
+                    APP_TITLE, f"Cover-letter creation failed:\n{exc}", parent=self)
+            except tk.TclError:
+                pass
 
-        if self.busy:
-            self.after(100, self._poll_worker)
+        if self.busy or self._cv_import_busy:
+            try:
+                if self.winfo_exists():
+                    self.after(100, self._poll_worker)
+            except tk.TclError:
+                pass
 
     def _open_path(self, path):
         try:
@@ -1025,17 +1152,27 @@ class CoverLetterTab(ttk.Frame):
                 raise FileNotFoundError(str(path))
             if sys.platform == "win32":
                 os.startfile(str(path))  # noqa: S606 (opens in the user's default app)
-            else:
-                webbrowser.open(str(path))
+            elif not webbrowser.open(str(path)):
+                raise OSError("no browser/application is associated with this path")
         except Exception as exc:
             messagebox.showerror(APP_TITLE, f"Could not open:\n{exc}", parent=self)
 
     def _open_cv_folder(self):
-        ensure_cover_directories()
+        try:
+            ensure_cover_directories()
+        except Exception as exc:
+            messagebox.showerror(
+                APP_TITLE, f"Could not create the CV folder:\n{exc}", parent=self)
+            return
         self._open_path(USER_CV_DIR)
 
     def _open_output_folder(self):
-        ensure_cover_directories()
+        try:
+            ensure_cover_directories()
+        except Exception as exc:
+            messagebox.showerror(
+                APP_TITLE, f"Could not create the output folder:\n{exc}", parent=self)
+            return
         self._open_path(COVER_LETTER_DIR)
 
     def _open_last_docx(self):

@@ -37,16 +37,22 @@ from .app_core import (
 class CompaniesTab(ttk.Frame):
     CARD_MIN_WIDTH = 260
 
-    def __init__(self, parent, root):
+    def __init__(self, parent):
         super().__init__(parent, padding=(20, 16))
         self.companies = []
         self._sector_open = {}   # sector -> bool (categories start collapsed)
         self._sector_blocks = [] # list of dicts with refs for rebuild
         self._last_cols = None
         self._wheel_bound = False
+        self._wheel_funcids = {}
         self._csv_signature = None  # (mtime_ns, size) of the CSV last rendered
 
         self._build_ui()
+        self.bind("<Destroy>", self._on_destroy_cleanup, add="+")
+
+    def _on_destroy_cleanup(self, event):
+        if event.widget is self:
+            self._on_mousewheel_unbind_all()
 
     def _build_ui(self):
         # Fonts first: the title label below uses _title_font. Keeping the
@@ -119,25 +125,43 @@ class CompaniesTab(ttk.Frame):
     def _on_mousewheel_bind_all(self):
         if self._wheel_bound:
             return
-        self.canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
-        self.canvas.bind_all("<Button-4>", self._on_mousewheel_linux, add="+")
-        self.canvas.bind_all("<Button-5>", self._on_mousewheel_linux, add="+")
+        # Keep the funcids so unbinding removes only this tab's handlers
+        # (a bare unbind_all would delete every tab's wheel handler).
+        self._wheel_funcids = {
+            "<MouseWheel>": self.canvas.bind_all("<MouseWheel>", self._on_mousewheel, add="+"),
+            "<Button-4>": self.canvas.bind_all("<Button-4>", self._on_mousewheel_linux, add="+"),
+            "<Button-5>": self.canvas.bind_all("<Button-5>", self._on_mousewheel_linux, add="+"),
+        }
         self._wheel_bound = True
 
     def _on_mousewheel_unbind_all(self):
         if not self._wheel_bound:
             return
-        self.canvas.unbind_all("<MouseWheel>")
-        self.canvas.unbind_all("<Button-4>")
-        self.canvas.unbind_all("<Button-5>")
+        for sequence, funcid in self._wheel_funcids.items():
+            try:
+                # Misc.unbind_all() has no funcid form in this Python, so
+                # remove just our script via the same _unbind helper
+                # Misc.unbind() uses for widget bindings. It must be
+                # called on the root (owner of the bind_all callback
+                # registry), or the funcid lingers and root.destroy()
+                # tries to delete it a second time.
+                self._root()._unbind(("bind", "all", sequence), funcid)
+            except Exception:
+                try:
+                    self.canvas.unbind_all(sequence)
+                except tk.TclError:
+                    pass
+        self._wheel_funcids = {}
         self._wheel_bound = False
 
     def _on_mousewheel(self, event):
-        # On Windows event.delta is multiple of 120
+        # Windows deltas are multiples of 120, but precision touchpads
+        # emit smaller deltas (e.g. ±24): never truncate those to zero.
         delta = event.delta
         if delta == 0:
             return
-        self.canvas.yview_scroll(int(-1 * (delta / 120)), "units")
+        steps = max(1, int(round(abs(delta) / 120)))
+        self.canvas.yview_scroll(-steps if delta > 0 else steps, "units")
 
     def _on_mousewheel_linux(self, event):
         if event.num == 4:
@@ -155,14 +179,16 @@ class CompaniesTab(ttk.Frame):
             stat = path.stat()
             signature = (stat.st_mtime_ns, stat.st_size)
         except OSError:
-            signature = None
-        if not force and signature is not None and signature == self._csv_signature:
+            signature = ("__missing__",)
+        if not force and signature == self._csv_signature:
             return  # unchanged since last render: keep widgets (and scroll pos)
         try:
             self.companies = read_companies(path)
-        except OSError as exc:
+        except Exception as exc:
             self.companies = []
-            self._csv_signature = signature
+            # Do not cache the signature on failure: the next refresh
+            # must retry (the file may just have been locked/being edited).
+            self._csv_signature = None
             self.status_var.set(f"Could not read CSV: {exc}")
             self._render()
             return
@@ -198,9 +224,12 @@ class CompaniesTab(ttk.Frame):
         for row in self.companies:
             grouped.setdefault(row["sector"], []).append(row)
 
+        # Prune sectors that vanished from the CSV (and default new ones
+        # to collapsed), so stale state cannot reopen a re-added sector.
+        self._sector_open = {s: self._sector_open.get(s, False) for s in grouped}
+
         for sector, items in grouped.items():
             is_open = self._sector_open.get(sector, False)
-            self._sector_open.setdefault(sector, False)
 
             # Each sector is a white Fluent card; its header row is a subtle
             # fill that darkens slightly on hover.
@@ -279,7 +308,7 @@ class CompaniesTab(ttk.Frame):
         self._on_content_configure()
         # Apply current width layout
         self._last_cols = None
-        self._on_canvas_configure(type("E", (), {"width": self.canvas.winfo_width() or 900})())
+        self._on_canvas_configure(type("E", (), {"width": self.canvas.winfo_width()})())
 
     def _populate_cards(self, block_info):
         block_info["populated"] = True
@@ -368,7 +397,7 @@ class CompaniesTab(ttk.Frame):
         card.configure(highlightbackground=BORDER, highlightcolor=BORDER)
 
     def _relayout_cards(self):
-        cols = self._last_cols or max(1, (self.canvas.winfo_width() or 900) // self.CARD_MIN_WIDTH)
+        cols = self._last_cols or max(1, self.canvas.winfo_width() // self.CARD_MIN_WIDTH)
         cols = max(1, cols)
         for block in self._sector_blocks:
             frame = block["cards_frame"]
@@ -418,13 +447,9 @@ class CompaniesTab(ttk.Frame):
                     self._relayout_cards()
                 if not body.winfo_manager():
                     body.pack(fill="x")
-                    body.configure(height=1)
-                    body.update_idletasks()
-                    body.configure(height=body.winfo_reqheight())
             else:
                 if body.winfo_manager():
                     body.pack_forget()
-                    body.configure(height=0)
             break
         self.content.update_idletasks()
         self._on_content_configure()
@@ -433,6 +458,7 @@ class CompaniesTab(ttk.Frame):
         query = f"{company_name} NL careers"
         url = "https://www.google.com/search?q=" + quote_plus(query)
         try:
-            webbrowser.open_new_tab(url)
+            if not webbrowser.open_new_tab(url):
+                raise OSError("no browser is associated with web links")
         except Exception as exc:
             messagebox.showerror(APP_TITLE, f"Could not open the browser:\n{exc}")

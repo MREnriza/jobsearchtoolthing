@@ -1,12 +1,14 @@
 """Component 1 — Job Tracking tab.
 
 Add applications (role/company/country; status and timestamp are
-automatic), filter/sort the colour-coded table, edit cells inline,
-delete rows, and import CSVs (append with de-duplication, or replace
-with a backup). Every change is saved straight back to
-``user_data/job_tracker.csv`` via ``app_core.write_applications``.
-Also defines the reusable ``AutocompleteEntry`` widget and the
-``ImportDialog``.
+automatic), filter/sort the colour-coded table, edit cells inline
+(double-clicking Status opens its drop-down straight away; leaving a
+cell saves it), delete rows, and import CSVs (append with
+de-duplication, or replace with a backup). Every change to a row is
+one undoable activity (Ctrl+Z / Ctrl+Y; sorting is not), and every
+change is saved straight back to ``user_data/job_tracker.csv`` via
+``app_core.write_applications``. Also defines the reusable
+``AutocompleteEntry`` widget and the ``ImportDialog``.
 """
 import shutil
 import tkinter as tk
@@ -367,8 +369,15 @@ class JobTrackerTab(ttk.Frame):
         self.sort_key = "date"
         self.sort_desc = True
         self._editor = None        # (widget, StringVar, iid, key) while editing a cell
+        self._editor_rejected = False  # last _commit_editor() rejected the edit (invalid/empty)
         self._muted = False        # suppress filter-triggered refreshes
         self._flash_job = None
+        # Undo/redo history: snapshots of (records, _next_id) taken *before*
+        # each change to a row. Sorting/filters never touch these stacks.
+        self._undo_stack = []
+        self._redo_stack = []
+        self._undo_button = None
+        self._redo_button = None
 
         self._load_initial()       # may raise before any UI is shown
         self._build_ui()
@@ -412,6 +421,105 @@ class JobTrackerTab(ttk.Frame):
                 "Your changes are still in the app and will be saved with your next change.",
             )
             return False
+
+    # ------------------------------------------------------------ undo/redo
+    # Any change to a row (add, cell edit, delete, import) is one activity:
+    # call _push_history() *before* mutating self.records. Undo/redo swap
+    # snapshots between the stacks and save. Sorting and filtering are view
+    # changes only — sort_by()/refresh() never push or clear history (apart
+    # from committing a cell edit already in progress, which is an edit).
+    _HISTORY_LIMIT = 100
+
+    def _snapshot(self):
+        return ([dict(r) for r in self.records], self._next_id)
+
+    def _push_history(self):
+        """Record the pre-change state as one undoable activity."""
+        self._undo_stack.append(self._snapshot())
+        if len(self._undo_stack) > self._HISTORY_LIMIT:
+            del self._undo_stack[0]
+        self._redo_stack.clear()  # a new change invalidates redo
+        self._update_undo_redo_buttons()
+
+    def _restore(self, snapshot):
+        records, next_id = snapshot
+        self.records = [dict(r) for r in records]
+        self._next_id = next_id
+
+    def _update_undo_redo_buttons(self):
+        if self._undo_button is not None:
+            self._undo_button.configure(
+                state="normal" if self._undo_stack else "disabled")
+        if self._redo_button is not None:
+            self._redo_button.configure(
+                state="normal" if self._redo_stack else "disabled")
+
+    def undo(self, event=None):
+        # Finishing the cell being edited first (if any) turns it into an
+        # activity, which this undo then immediately reverts. If that
+        # pending edit was rejected (invalid/empty), there is nothing new
+        # to undo — abort instead of undoing an older, unrelated change.
+        self._commit_editor(refresh=False)
+        if self._editor_rejected:
+            self._update_undo_redo_buttons()
+            return "break" if event is not None else None
+        if not self._undo_stack:
+            self.flash("Nothing to undo.")
+            self._update_undo_redo_buttons()
+            return "break" if event is not None else None
+        self._redo_stack.append(self._snapshot())
+        self._restore(self._undo_stack.pop())
+        self.save()
+        self.refresh()
+        self.flash("Undone.")
+        self._update_undo_redo_buttons()
+        return "break" if event is not None else None
+
+    def redo(self, event=None):
+        # As in undo(), leaving the edited cell commits it first; a real
+        # edit there clears the redo stack, so redo then has nothing to do.
+        # A rejected pending edit aborts the redo (see undo()).
+        self._commit_editor(refresh=False)
+        if self._editor_rejected:
+            self._update_undo_redo_buttons()
+            return "break" if event is not None else None
+        if not self._redo_stack:
+            self.flash("Nothing to redo.")
+            self._update_undo_redo_buttons()
+            return "break" if event is not None else None
+        self._undo_stack.append(self._snapshot())
+        self._restore(self._redo_stack.pop())
+        self.save()
+        self.refresh()
+        self.flash("Redone.")
+        self._update_undo_redo_buttons()
+        return "break" if event is not None else None
+
+    def _other_window_grabbed(self):
+        """True when a modal dialog outside this tab holds the grab.
+
+        The undo/redo keys are bind_all, so they would otherwise fire
+        behind e.g. the modal Import dialog.
+        """
+        try:
+            grab = self.tk.call("grab", "current")
+        except tk.TclError:
+            return False
+        grab = str(grab) if grab else ""
+        if not grab:
+            return False
+        own = str(self)
+        return not (grab == own or grab.startswith(own + "."))
+
+    def _on_undo_key(self, event=None):
+        if not self.winfo_viewable() or self._other_window_grabbed():
+            return None  # another tab/dialog is active; leave the key alone
+        return self.undo(event)
+
+    def _on_redo_key(self, event=None):
+        if not self.winfo_viewable() or self._other_window_grabbed():
+            return None
+        return self.redo(event)
 
     # ------------------------------------------------------------------ UI
     def _card(self, parent, title):
@@ -526,20 +634,24 @@ class JobTrackerTab(ttk.Frame):
         # ---- Table
         tk.Label(
             self, bg=BG, fg=MUTED, font=self._hint_font, justify="left", anchor="w",
-            text="Double-click any cell to edit it (Enter saves, Esc cancels). "
-                 "Click a column header to sort.",
-        ).pack(anchor="w", pady=(12, 6))
+            text="Double-click any cell to edit it — leaving the cell saves the change "
+                 "(double-clicking Status opens its drop-down at once). "
+                 "Ctrl+Z undoes, Ctrl+Y redoes. Click a column header to sort.",
+        ).pack(anchor="w", pady=(12, 4))
 
-        # Status colour legend: small tint chips matching the row colours.
-        legend = tk.Frame(self, bg=BG)
-        legend.pack(anchor="w", pady=(0, 8))
-        tk.Label(legend, text="Status:", bg=BG, fg=MUTED, font=(FONT_FAMILY, 9)).pack(side="left", padx=(0, 8))
-        for name, (bg_color, fg_color) in STATUS_COLORS.items():
-            tk.Label(
-                legend, text=name, bg=bg_color, fg=fg_color,
-                relief="flat", bd=0, padx=8, pady=2,
-                font=(FONT_SEMIBOLD, 8),
-            ).pack(side="left", padx=(0, 6))
+        # Undo/redo with arrow icons, directly above the table. They start
+        # disabled and are enabled/disabled by _update_undo_redo_buttons()
+        # as the history stacks change (Ctrl+Z / Ctrl+Y do the same).
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill="x", pady=(0, 8))
+        self._undo_button = ttk.Button(
+            toolbar, text="\u21a9  Undo", command=self.undo,
+            style="Ghost.TButton", state="disabled")
+        self._undo_button.pack(side="left")
+        self._redo_button = ttk.Button(
+            toolbar, text="\u21aa  Redo", command=self.redo,
+            style="Ghost.TButton", state="disabled")
+        self._redo_button.pack(side="left", padx=(8, 0))
 
         frame = tk.Frame(
             self, bg=SURFACE, relief="flat", bd=0,
@@ -570,13 +682,44 @@ class JobTrackerTab(ttk.Frame):
                                         font=(FONT_FAMILY, 9, "italic"))
             else:
                 self.tree.tag_configure(tag, background=bg_color, foreground=fg_color)
+        # Selection is shown by bold text only (see _sync_selection_tags);
+        # the row otherwise keeps its status background/foreground, so a
+        # status change is visible immediately, selected or not.
+        self.tree.tag_configure("selected_row", font=(FONT_FAMILY, 9, "bold"))
+        self.tree.tag_configure("selected_row_italic", font=(FONT_FAMILY, 9, "bold italic"))
 
         self.tree.bind("<Double-1>", self._on_double_click)
+        self.tree.bind("<<TreeviewSelect>>", self._sync_selection_tags)
         self.tree.bind("<Delete>", self.delete_selected)
         self.tree.bind("<BackSpace>", self.delete_selected)
         for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
             self.tree.bind(seq, lambda e: self._commit_editor(), add=True)
         self.root.bind("<Control-f>", lambda e: self.search_entry.focus_set())
+        # Undo/redo anywhere on this tab (guarded by _on_*_key when hidden,
+        # so Ctrl+Z on the other tabs keeps its own meaning).
+        for seq in ("<Control-z>", "<Control-Z>"):
+            self.bind_all(seq, self._on_undo_key)
+        for seq in ("<Control-y>", "<Control-Y>", "<Control-Shift-Z>"):
+            self.bind_all(seq, self._on_redo_key)
+
+    def _sync_selection_tags(self, event=None):
+        """Bold the selected rows; leave their status colours untouched.
+
+        Runs on <<TreeviewSelect>> and at the end of refresh() (which
+        rebuilds the rows and restores the selection programmatically).
+        """
+        selected = set(self.tree.selection())
+        for iid in self.tree.get_children(""):
+            # ttk.Treeview has no tag_add/tag_remove wrappers, so rewrite
+            # each item's tag tuple: base tags (status/odd) minus any
+            # selection tag, plus the selection tag back if selected.
+            tags = tuple(t for t in self.tree.item(iid, "tags")
+                         if t not in ("selected_row", "selected_row_italic"))
+            if iid in selected:
+                tag = "selected_row_italic" if "status_withdrawn" in tags else "selected_row"
+                tags += (tag,)
+            if tags != self.tree.item(iid, "tags"):
+                self.tree.item(iid, tags=tags)
 
     def _update_headings(self):
         for key, header, _ in COLUMNS:
@@ -633,6 +776,9 @@ class JobTrackerTab(ttk.Frame):
         return True
 
     def sort_by(self, key):
+        # Sorting is a view change, not an edit: it must not create an undo
+        # step or clear the redo stack (refresh() only commits a cell edit
+        # already in progress, which is an edit in its own right).
         if self.sort_key == key:
             self.sort_desc = not self.sort_desc
         else:
@@ -649,7 +795,9 @@ class JobTrackerTab(ttk.Frame):
         return DEFAULT_STATUSES + extra
 
     def refresh(self):
-        self._commit_editor(refresh=False)
+        # Focus deliberately moved elsewhere (e.g. a filter field being
+        # typed in) must not be stolen back to the tree by this commit.
+        self._commit_editor(refresh=False, focus_tree=False)
 
         options = ["All"] + self.status_options()
         self.status_filter["values"] = options
@@ -663,7 +811,16 @@ class JobTrackerTab(ttk.Frame):
 
         key = self.sort_key
         rows = [r for r in self.records if self.matches(r)]
-        rows.sort(key=lambda r: (r[key].lower(), r["_id"]), reverse=self.sort_desc)
+        if key == "date":
+            # Chronological for parseable dates; blank/unparseable dates
+            # (kept as-is on import) fall back to datetime.min instead of
+            # sorting lexicographically among the valid dates.
+            rows.sort(
+                key=lambda r: (parse_date(r["date"]) or datetime.min, r["_id"]),
+                reverse=self.sort_desc,
+            )
+        else:
+            rows.sort(key=lambda r: (r[key].lower(), r["_id"]), reverse=self.sort_desc)
 
         for i, rec in enumerate(rows):
             iid = str(rec["_id"])
@@ -683,6 +840,7 @@ class JobTrackerTab(ttk.Frame):
                 self.tree.selection_add(iid)
 
         self._update_headings()
+        self._sync_selection_tags()
         self.count_var.set(f"Showing {len(rows)} of {len(self.records)} applications")
 
     # -------------------------------------------------------- autocomplete
@@ -733,6 +891,10 @@ class JobTrackerTab(ttk.Frame):
 
     # ------------------------------------------------------------- submit
     def submit(self):
+        # Finish any cell edit first (as import_csv does), so it becomes
+        # its own earlier history entry instead of being committed
+        # incidentally by the refresh() below, after the new row.
+        self._commit_editor(refresh=False)
         role = self.role_var.get().strip()
         company = self.company_var.get().strip()
         country = self.country_var.get().strip()
@@ -746,6 +908,7 @@ class JobTrackerTab(ttk.Frame):
 
         company = self.normalize_value("company", company)
         country = self.normalize_value("country", country)
+        self._push_history()
         rec = self._make_record(role, company, country, "Applied", now_str())
         self.records.append(rec)
         self.save()
@@ -761,6 +924,7 @@ class JobTrackerTab(ttk.Frame):
         iid = str(rec["_id"])
         if self.tree.exists(iid):
             self.tree.selection_set(iid)
+            self._sync_selection_tags()
             self.tree.see(iid)
         self.flash(f"Added “{role}” at {company} ({country}).")
         self.role_entry.focus_set()
@@ -773,11 +937,17 @@ class JobTrackerTab(ttk.Frame):
             return
         n = len(selection)
         noun = "application" if n == 1 else "applications"
+        # Clicking Delete leaves the edited cell: commit it first (its own
+        # history entry) so a later undo restores the edited row, instead
+        # of silently discarding the pending edit via refresh().
+        self._commit_editor()
         if not messagebox.askyesno(
-            APP_TITLE, f"Delete {n} selected {noun}? This cannot be undone.", icon="warning"
+            APP_TITLE, f"Delete {n} selected {noun}? You can undo this afterwards with Ctrl+Z.",
+            icon="warning"
         ):
             return
         ids = {int(i) for i in selection}
+        self._push_history()
         self.records = [r for r in self.records if r["_id"] not in ids]
         self.save()
         self.refresh()
@@ -817,11 +987,81 @@ class JobTrackerTab(ttk.Frame):
         if key != "status":
             widget.select_range(0, "end")
             widget.icursor("end")
-        widget.bind("<Return>", lambda e: self._commit_editor(), add="+")
-        widget.bind("<KP_Enter>", lambda e: self._commit_editor(), add="+")
-        widget.bind("<Escape>", lambda e: self._cancel_editor(), add="+")
+        # No Enter-to-save / Esc-to-cancel: leaving the cell (clicking or
+        # tabbing away, picking a drop-down value, scrolling, starting
+        # another edit) commits via <FocusOut> below, and mistakes are
+        # fixed with undo. Enter on a text cell merely leaves it the same
+        # way; on Status it keeps Tk's default (pick the highlighted item).
+        # Esc is unbound here, so it only closes an open drop-down/list.
+        if key != "status":
+            widget.bind("<Return>", lambda e: self._leave_editor(), add="+")
+            widget.bind("<KP_Enter>", lambda e: self._leave_editor(), add="+")
         widget.bind("<FocusOut>", lambda e: self.after(100, self._check_focus_lost), add="+")
+        # The editor covers the cell, so the tree's wheel binding never
+        # sees wheel events over it: commit here and forward the scroll.
+        for seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            widget.bind(seq, self._editor_mousewheel, add="+")
         self._editor = (widget, var, iid, key)
+        if key == "status":
+            # Open the drop-down straight away, so double-clicking Status is
+            # enough — no second click on the combobox arrow needed. A short
+            # delay (rather than after_idle) lets the placed editor map and
+            # take focus first; 50 ms still reads as immediate.
+            self.after(50, lambda w=widget: self._open_status_dropdown(w))
+
+    def _focus_tree(self):
+        # Plain focus_set() silently fails after the status drop-down's
+        # popdown (the widget holding focus) is destroyed on commit, which
+        # would leave keyboard shortcuts with nowhere to land.
+        try:
+            self.tree.tk.call("focus", "-force", str(self.tree))
+        except tk.TclError:
+            self.tree.focus_set()
+
+    def _editor_mousewheel(self, event):
+        """Commit the edit on a wheel event over the editor, then scroll."""
+        delta = getattr(event, "delta", 0)
+        if getattr(event, "num", 0) == 4 or delta > 0:
+            direction = -1
+        elif getattr(event, "num", 0) == 5 or delta < 0:
+            direction = 1
+        else:
+            direction = 0
+        self._commit_editor()
+        if direction:
+            steps = max(1, int(round(abs(delta) / 120))) * 3 if delta else 3
+            self.tree.yview_scroll(direction * steps, "units")
+        return "break"
+
+    def _leave_editor(self):
+        """Leave the cell being edited; the <FocusOut> check then commits it."""
+        self._focus_tree()
+        return "break"
+
+    def _open_status_dropdown(self, widget=None):
+        if self._editor is None:
+            return
+        if widget is None:
+            widget = self._editor[0]
+        if self._editor[0] is not widget:
+            return  # editing a different cell by now
+        try:
+            if int(widget.tk.call("winfo", "viewable", f"{widget}.popdown")):
+                return  # already posted (e.g. user pressed the arrow key)
+        except tk.TclError:
+            pass
+        try:
+            if self.focus_get() is not widget:
+                return  # focus already moved on within the 50 ms delay
+        except KeyError:
+            return  # focus is inside the popdown: it is already open
+        try:
+            widget.update_idletasks()
+            if widget.winfo_exists():
+                widget.focus_set()
+                widget.event_generate("<Down>")
+        except tk.TclError:
+            pass
 
     def _check_focus_lost(self):
         if self._editor is None:
@@ -831,25 +1071,34 @@ class JobTrackerTab(ttk.Frame):
         except KeyError:
             return  # focus is inside the combobox drop-down list
         if focused is not self._editor[0]:
-            self._commit_editor()
+            widget = self._editor[0]
+            if isinstance(widget, ttk.Combobox):
+                try:
+                    if int(widget.tk.call("winfo", "viewable", f"{widget}.popdown")):
+                        return  # still browsing the open drop-down
+                except tk.TclError:
+                    pass
+            # Focus moved deliberately to another widget (a filter field,
+            # a button, ...): commit without stealing it back to the tree.
+            self._commit_editor(focus_tree=False)
 
-    def _cancel_editor(self):
-        if self._editor is None:
-            return
-        widget = self._editor[0]
-        self._editor = None
-        widget.destroy()
-        self.tree.focus_set()
+    def _commit_editor(self, refresh=True, focus_tree=True):
+        """Save the cell being edited. Returns True if data changed.
 
-    def _commit_editor(self, refresh=True):
-        """Save the cell being edited. Returns True if data changed."""
+        Sets ``_editor_rejected`` when the value was refused (invalid
+        date / empty required field) so undo/redo can tell "rejected"
+        apart from "nothing changed". ``focus_tree=False`` leaves focus
+        where the user deliberately put it (see ``_check_focus_lost``).
+        """
+        self._editor_rejected = False
         if self._editor is None:
             return False
         widget, var, iid, key = self._editor
         self._editor = None
         new = var.get().strip()
         widget.destroy()
-        self.tree.focus_set()
+        if focus_tree:
+            self._focus_tree()
 
         rec = self._by_id(iid)
         if rec is None:
@@ -863,6 +1112,7 @@ class JobTrackerTab(ttk.Frame):
         if key == "date":
             parsed = parse_date(new)
             if parsed is None:
+                self._editor_rejected = True
                 messagebox.showwarning(
                     APP_TITLE,
                     "That date was not recognised, so the change was not saved.\n\n"
@@ -873,9 +1123,11 @@ class JobTrackerTab(ttk.Frame):
             if new == rec[key]:
                 return False
         elif not new:
+            self._editor_rejected = True
             messagebox.showwarning(APP_TITLE, f"“{label}” cannot be empty, so the change was not saved.")
             return False
 
+        self._push_history()
         rec[key] = new
         self.save()
         if refresh:
@@ -905,6 +1157,7 @@ class JobTrackerTab(ttk.Frame):
             return
 
         duplicates = 0
+        reported_bad_dates = bad_dates
         if mode == "replace":
             if not messagebox.askyesno(
                 APP_TITLE,
@@ -921,6 +1174,7 @@ class JobTrackerTab(ttk.Frame):
                 except OSError as exc:
                     messagebox.showerror(APP_TITLE, f"Could not create a backup, so nothing was changed:\n{exc}")
                     return
+            self._push_history()
             self.records = []
             self._add_rows(rows)
         else:
@@ -933,8 +1187,13 @@ class JobTrackerTab(ttk.Frame):
                     continue
                 seen.add(sig)
                 fresh.append(row)
+            if fresh:  # importing only duplicates changes nothing: no activity
+                self._push_history()
             self._add_rows(fresh)
             rows = fresh
+            # Only dates on rows actually appended count as "imported
+            # unchanged"; a skipped duplicate's bad date was not imported.
+            reported_bad_dates = sum(1 for r in fresh if parse_date(r["date"]) is None)
 
         self.save()
         self.reset_filters(refresh=False)
@@ -949,9 +1208,9 @@ class JobTrackerTab(ttk.Frame):
                 f"{no_country} row{'s have' if no_country != 1 else ' has'} no country. "
                 "Double-click the Country cell in the table to fill them in."
             )
-        if bad_dates:
+        if reported_bad_dates:
             lines.append(
-                f"{bad_dates} row{'s have' if bad_dates != 1 else ' has'} a date in an unrecognised format. "
+                f"{reported_bad_dates} row{'s have' if reported_bad_dates != 1 else ' has'} a date in an unrecognised format. "
                 "They were imported unchanged; double-click the date cell to fix them."
             )
         messagebox.showinfo(APP_TITLE, "\n\n".join(lines))
