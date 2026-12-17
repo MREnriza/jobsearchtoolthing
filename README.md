@@ -4,11 +4,13 @@ Track job applications, browse a Dutch company index, and generate
 tailored cover letters with an AI provider — on Windows and on Android,
 with the same data formats on both.
 
-Job Tracker is a personal, local-first app. There is no account, no
-server, and no telemetry: your applications, details, CV, and API key
-stay on your own device, and the only network activity is the job
-postings you ask it to fetch, the AI provider you configure, and a
-Google search when you click a company card.
+Job Tracker is a personal, local-first app. There is no account and
+no telemetry: your applications, details, CV, and API key stay on
+your own device, and the only network activity is the job postings
+you ask it to fetch, the AI provider you configure, and a Google
+search when you click a company card. Optionally, the desktop and
+Android versions can sync their data through a private GitHub repo
+(see [Syncing between desktop and Android](#syncing-between-desktop-and-android)).
 
 | | Windows desktop | Android phone |
 |---|---|---|
@@ -28,6 +30,7 @@ accent `#0F6CBD`) is intentional on both platforms.
 - [The three tabs](#the-three-tabs)
 - [Where your data lives](#where-your-data-lives)
 - [Moving data between desktop and phone](#moving-data-between-desktop-and-phone)
+- [Syncing between desktop and Android](#syncing-between-desktop-and-android)
 - [Privacy and security](#privacy-and-security)
 - [Errors and troubleshooting](#errors-and-troubleshooting)
 - [For developers](#for-developers)
@@ -66,10 +69,13 @@ bundles copies at build time — rebuild it after changing either.
 
 Either install the web app (serve `android-app/www/` over HTTPS, or
 `localhost` for testing, then use Chrome's *Install app*) or sideload
-the signed APK. See [`android-app/README.md`](android-app/README.md)
-for full instructions, including a LAN preview mode for trying the UI
-from your phone's browser. (Service-worker offline/install features
-need HTTPS or localhost; the APK needs no server at all.)
+the signed APK — download `JobTracker-android.apk` (roughly 4 MB) from
+the same [GitHub Releases page](https://github.com/MREnriza/jobsearchtoolthing/releases),
+or build it yourself (see [Build the Android APK](#build-the-android-apk)).
+See [`android-app/README.md`](android-app/README.md) for full
+instructions, including a LAN preview mode for trying the UI from your
+phone's browser. (Service-worker offline/install features need HTTPS or
+localhost; the APK needs no server at all.)
 
 ## The three tabs
 
@@ -207,9 +213,10 @@ restarting or regenerating.
 
 ## Where your data lives
 
-Everything personal stays on your device. There is no sync and no
-account — desktop and phone data are independent until you move files
-with the export/import features.
+Everything personal stays on your device, unless you opt into the
+[private GitHub repo sync](#syncing-between-desktop-and-android).
+Desktop and phone data are independent until you move files with
+the export/import features or sync.
 
 | Location | Desktop | Android |
 |---|---|---|
@@ -231,12 +238,15 @@ Desktop `user_data` contents:
 | `ai_settings.json` | AI provider settings, including your API key |
 | `userCV\*.pdf` | Your CV — exactly one PDF is used |
 | `cover letters\*.docx` | Generated cover letters |
+| `sync_settings.json` | Sync repo + GitHub token (only once you configure sync) |
+| `.sync_base.json` | Last synced state, used as the 3-way merge base |
 
 On successful desktop startup all three tabs are built eagerly, so
 missing folders and default JSON files are created then, even if you
 never open the Cover Letter tab. (Android equivalents are the
-`jt.jobs.v1`, `jt.person.v1`, `jt.ai.v1`, and `jt.cv.v1` storage keys;
-see `android-app/README.md`.)
+`jt.jobs.v1`, `jt.person.v1`, `jt.ai.v1`, and `jt.cv.v1` storage keys,
+plus `jt.sync.config` / `jt.sync.base` once sync is configured; see
+`android-app/README.md`.)
 
 > **Never commit `user_data/`, the exe, or the APK.** All are
 > git-ignored; binaries are distributed as GitHub Release assets.
@@ -246,21 +256,69 @@ see `android-app/README.md`.)
 - **Jobs:** use **Export CSV** on the phone to produce the identical
   `job_tracker.csv` format the desktop app reads, and **Import CSV**
   on either side to bring a file in (Add skips duplicates, Replace
-  backs up first). This is the supported sync mechanism in both
-  directions.
+  backs up first). Works in both directions with no sync setup.
 - **Everything else (details, AI settings, CV text, jobs):** on
   Android, **Backup (all data)** downloads one JSON file and
   **Restore backup** reads it back on another install or phone. The
   backup contains your API key and CV text — treat it like a private
   file and store it somewhere safe.
 
+## Syncing between desktop and Android
+
+As an alternative to moving files by hand, the desktop and Android
+versions can sync their data through a **private GitHub repo**
+(e.g. `MREnriza/jobtrackerprivate`). The repo is only for you: create
+it privately, and use a fine-grained personal access token with
+**Contents: Read and write** for that repo only.
+
+The repo stores one file per data set (same formats as the local
+files):
+
+| File | Contents |
+|---|---|
+| `jobs.csv` | your applications (same CSV format) |
+| `person.json` | your details + introduction profile |
+| `ai_settings.json` | AI settings, including your API key |
+| `cv.pdf` | your CV as a PDF (the desktop's `userCV` PDF) |
+
+On the desktop, set the repo and token in the **Sync** dialog (top
+nav) or let the app create `user_data/sync_settings.json`
+(default repo `MREnriza/jobtrackerprivate`). The Android version
+shows a **Sync** button in the Jobs tab; on first use it prompts
+for the repository and token (they are then stored in
+`localStorage` under `jt.sync.config`).
+
+Sync behaviour: on startup (and via **Sync now**) each app pulls
+the remote files, merges them with its local data using a 3-way
+merge (the base is the last synced state, kept in
+`user_data/.sync_base.json` on desktop / `jt.sync.base` in the
+browser storage), pushes the merged result back, and applies it to
+the local data. Job rows are matched by role/company/date; edits
+on one side win when the other side is unchanged, conflicts (both
+sides changed the same field, or a delete vs a change) are recorded
+and resolved in favour of the local side. For details, AI settings
+and the CV the same one-side-wins rule applies; conflicts also go
+to the local side. Conflicts are listed in the sync report shown
+by the Sync dialog.
+
+Notes:
+
+- The CV syncs as a PDF. On Android the PDF text is extracted
+  with the bundled pdf.js and stored as CV text; on desktop the
+  PDF is used directly.
+- Without a configured token, sync is skipped silently.
+- The token is stored like the AI key: in `user_data/sync_settings.json`
+  (desktop) or `localStorage` (Android). It never leaves the device
+  except to the GitHub API.
+
 ## Privacy and security
 
 - **Network activity is limited to:** job-posting pages you supply
   (plus best-effort employer links from those pages), your configured
   AI provider (receiving your CV text, posting text, details, and
-  prompt), and Google searches for company cards you click. Nothing
-  else leaves the device; there are no analytics or update checks.
+  prompt), Google searches for company cards you click, and — only if
+  you configure it — the private GitHub sync repo. Nothing else leaves
+  the device; there are no analytics or update checks.
 - **API keys are stored in plaintext on-device** on both platforms
   (desktop JSON file; Android browser/app storage). Prefer the
   signed APK over the browser PWA for real keys on the phone, and
@@ -337,6 +395,11 @@ src/job_tracker_app/            Windows desktop app (Python/Tkinter)
                                 companies, details validation, posting/CV fetching,
                                 AI calls + model ranking, DOCX filling, matching
   dialogs.py                    Shared modal error dialog (Copy error button)
+  sync_core.py                  Cross-device sync core: 3-way merge, store
+                                conversions, base snapshot
+  sync_api.py                   GitHub contents-API client for the sync repo
+  sync.py                      Sync orchestration (config, pull/merge/push)
+  sync_dialog.py               Sync configuration dialog (repo + token)
   job_tracker_tab.py            Component 1: Job Tracking tab
   companies_tab.py              Component 2: Companies tab
   cover_letter_tab.py           Component 3: Cover Letter tab
@@ -345,6 +408,9 @@ android-app/                    Android app (PWA + Capacitor APK)
     index.html                  Page structure: tabs, cards, dialogs
     app.js                      UI logic; all state in on-device storage
     core.js                     Port of app_core.py logic for the browser
+    sync_core.js                Port of sync_core.py (merge + store conversions)
+    sync_api.js                 GitHub contents-API client for the sync repo
+    sync.js                     Sync orchestrator (pull/merge/push)
     docx.js                     DOCX template filling (pure JS zip read/write)
     countries.js                GENERATED country data (tools/gen_countries.py)
     assets/                     Bundled companies.csv / prompt.txt / template.docx
@@ -353,11 +419,11 @@ android-app/                    Android app (PWA + Capacitor APK)
   android/                      Generated Capacitor project (cap sync output;
                                 android/app/src/main/assets/public/ is generated —
                                 never edit it directly, edit www/ instead)
-  tests/                        Node tests: core.test.mjs, docx.test.mjs, security.test.mjs
+  tests/                        Node tests: core.test.mjs, docx.test.mjs, security.test.mjs, sync.test.mjs
   tools/                        gen_countries.py, gen_icons.py, vendor_pdfjs.mjs
   build-apk.ps1                 Build + sign the release APK
   serve.ps1                     LAN preview server for phone testing
-tests/                          Desktop unit tests (test_app_core.py)
+tests/                          Desktop unit tests (test_app_core.py, test_sync.py)
 assets/                         Shipped read-only data: icons, company CSV, prompt, template
 user_data/                      Local private data (git-ignored except .gitkeep)
 release/                      Built exe (git-ignored, distributed via GitHub Releases)
@@ -366,13 +432,16 @@ run_app.bat                     Source launcher: venv + deps + run
 requirements.txt                Runtime deps: PyMuPDF, certifi
 requirements-build.txt          Runtime deps + PyInstaller
 job_tracker_app.spec            PyInstaller spec (regenerated by the build command)
+version_info.txt                Exe version resource (File/Product version shown in Properties)
 ```
 
 ### Cross-platform parity rule
 
-`www/core.js` and `www/docx.js` are ports of `app_core.py`. Any
+`www/core.js`, `www/docx.js` and `www/sync_core.js` are ports of
+`app_core.py` / `sync_core.py`. Any
 behaviour change to shared logic (CSV rules, validation, ranking,
-filenames, DOCX filling) must be made in **both** implementations and
+filenames, DOCX filling, sync merge) must be made in **both**
+implementations and
 covered by **both** test suites, and the shared assets in
 `android-app/www/assets/` must be re-copied from `assets/` (see
 [Customising data](#customising-data)). Platform-only adaptations are
@@ -382,25 +451,28 @@ underlying rules stay identical.
 ### Tests
 
 ```powershell
-py -m unittest discover -s tests -v   # desktop: 91 tests, non-GUI core, no network/display
-cd android-app; npm test              # Android: 36 tests (core, DOCX, security)
+py -m unittest discover -s tests -v   # desktop: 134 tests, non-GUI core, no network/display
+cd android-app; npm test              # Android: 54 tests (core, DOCX, security, sync)
 ```
 
 The desktop suite covers dates, CSV read/write (delimiters, encodings,
 quoting, formula guard), companies parsing, URL/Workday handling,
 charset decoding, SSRF literal blocking, AI JSON/body normalisation,
 model eligibility and the mocked chat call, details/intro validation,
-filename helpers, HTML extraction, encrypted PDFs, and DOCX filling.
+filename helpers, HTML extraction, encrypted PDFs, DOCX filling,
+cross-device sync merge/store/base tests, and the mocked GitHub
+client.
 GUI behaviour is verified manually by running the app — if you drive
 the tabs from a test script, patch the tab path constants to a temp
 folder first so tests never touch real `user_data`. The Android suite
-mirrors the core coverage and fills the real template end-to-end.
+mirrors the core coverage and fills the real template end-to-end,
+plus the sync core tests.
 
 ### Build the executable
 
 ```powershell
 py -m pip install -r requirements-build.txt
-pyinstaller --noconfirm --clean --onefile --windowed --icon=assets\job_tracker_icon.ico --name job_tracker_app --paths src --add-data "assets;assets" --distpath release --workpath build\pyinstaller --specpath . src\job_tracker_app\__main__.py
+pyinstaller --noconfirm --clean --onefile --windowed --icon=assets\job_tracker_icon.ico --version-file version_info.txt --name job_tracker_app --paths src --add-data "assets;assets" --distpath release --workpath build\pyinstaller --specpath . src\job_tracker_app\__main__.py
 ```
 
 This produces `release/job_tracker_app.exe` and regenerates
@@ -471,6 +543,24 @@ Full instructions: [`android-app/README.md`](android-app/README.md#build-the-apk
   two levels above `app_core.py`. When frozen, `assets/` is read from
   PyInstaller's `_MEIPASS` bundle while `user_data/` is created
   relative to the exe.
+
+### Versioning
+
+The app version is **1.3.0** (the latest release is tagged `v1.3.0`).
+It is deliberately repeated in four places and must be kept in sync
+when cutting a release:
+
+| Place | Value |
+|---|---|
+| `src/job_tracker_app/__init__.py` | `__version__ = "1.3.0"` |
+| `version_info.txt` | exe File/Product version (`1.3.0`) |
+| `android-app/package.json` | `"version": "1.3.0"` |
+| `android-app/android/app/build.gradle` | `versionName "1.3.0"`, `versionCode 10300` |
+
+The APK's integer `versionCode` encodes the version as
+`major*10000 + minor*100 + patch`, so it always increases between
+releases (Android only installs updates with a higher or equal code).
+Rebuild the exe and APK after changing any of these.
 
 ### Cutting a release
 

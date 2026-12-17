@@ -408,6 +408,16 @@ class JobTrackerTab(ttk.Frame):
         for row in rows:
             self.records.append(self._make_record(**row))
 
+    def reload(self):
+        """Re-read the applications CSV from disk into the table.
+
+        Used after a sync pulled new rows from the remote repo.
+        """
+        rows, _ = read_applications(DATA_FILE, blank_date="")
+        self.records = [self._make_record(**row) for row in rows]
+        self._next_id = max((r["_id"] for r in self.records), default=0) + 1
+        self.refresh()
+
     def _make_record(self, role, company, country, status, date):
         rec = {"_id": self._next_id, "role": role, "company": company,
                "country": country, "status": status, "date": date}

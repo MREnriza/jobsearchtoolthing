@@ -2,9 +2,12 @@
 
 The phone version of Job Tracker, with the same three sections as the
 desktop app — **Jobs**, **Companies**, **Cover letter** — the same data
-formats, and the same cover-letter output. Desktop and phone data are
-independent (no account, no server, no sync); you move data between
-them explicitly with CSV import/export and an all-data backup. For the
+formats, and the same cover-letter output. Optionally, the desktop and
+Android versions can sync their data through a private GitHub repo
+(see the
+[root README](../README.md#syncing-between-desktop-and-android));
+without it, you move data between them explicitly with CSV
+import/export and an all-data backup. For the
 shared behaviour (validation rules, AI model selection, DOCX filling),
 see the [root README](../README.md); this file covers everything
 Android-specific.
@@ -244,14 +247,16 @@ regenerates it from `www/`.
 npm test
 ```
 
-Node's built-in runner executes 36 tests in three files:
+Node's built-in runner executes 54 tests in four files:
 `tests/core.test.mjs` (the ported core: CSV, dates, countries,
 validation, AI normalisation/ranking, mocked AI call),
 `tests/docx.test.mjs` (fills the real template, round-trips through
-the zip reader), and `tests/security.test.mjs` (formula guard,
+the zip reader), `tests/security.test.mjs` (formula guard,
 encodings, duplicate detection, prompt-delimiter neutralisation,
 HTTPS/loopback AI rules, URL and link hygiene, closed-posting
-detection). Run the desktop suite too after shared-logic changes:
+detection), and `tests/sync.test.mjs` (3-way merge, store
+conversions, base snapshot, GitHub client URLs and response shapes).
+Run the desktop suite too after shared-logic changes:
 `py -m unittest discover -s tests -v` from the repo root.
 
 ## Troubleshooting
@@ -284,6 +289,9 @@ detection). Run the desktop suite too after shared-logic changes:
 |---|---|
 | `www/index.html`, `www/styles.css`, `www/app.js` | Mobile UI: bottom tab bar, cards, dialogs, generation flow |
 | `www/core.js` | Port of desktop `app_core.py` (CSV, dates, countries, validation, AI ranking, letter cleanup) |
+| `www/sync_core.js` | Port of desktop `sync_core.py` (3-way merge, store conversions, base snapshot) |
+| `www/sync_api.js` | GitHub contents-API client for the private sync repo |
+| `www/sync.js` | Sync orchestrator (pull/merge/push, CV PDF extraction) |
 | `www/docx.js` | DOCX template filling in pure JavaScript (zip read/write) |
 | `www/countries.js` | Country list, generated from desktop `app_core.py` (`tools/gen_countries.py`) — do not edit by hand |
 | `www/assets/companies.csv`, `prompt.txt`, `template.docx` | Copies of the desktop `assets/` originals |
@@ -296,7 +304,7 @@ detection). Run the desktop suite too after shared-logic changes:
 | `serve.ps1` | LAN preview server for `www/` (port 8000, HTTP — UI trials only) |
 | `android/` | Generated Capacitor project (`npx cap add android`); `app/src/main/assets/public/` is synced output |
 | `tools/` | `gen_countries.py`, `gen_icons.py`, `vendor_pdfjs.mjs` |
-| `tests/` | Node tests (`core.test.mjs`, `docx.test.mjs`, `security.test.mjs`) |
+| `tests/` | Node tests (`core.test.mjs`, `docx.test.mjs`, `security.test.mjs`, `sync.test.mjs`) |
 
 Personal data keys in on-device storage: `jt.jobs.v1` (applications),
 `jt.person.v1` (details + intro profile), `jt.ai.v1` (AI settings

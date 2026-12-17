@@ -1,0 +1,477 @@
+"""Unit tests for the cross-device sync core (merge logic, store
+conversions, base snapshot) and the GitHub API client.
+
+Run from the repo root with::
+
+    py -m unittest discover -s tests -v
+"""
+import base64
+import io
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+
+import job_tracker_app.app_core as c
+from job_tracker_app import sync as s_sync
+from job_tracker_app import sync_core as sc
+from job_tracker_app.sync_api import GitHubAPIError, GitHubClient, parse_repo
+
+
+def row(role="Dev", company="Acme", country="NL", status="Applied", date="2026-01-01 09:00:00"):
+    return {"role": role, "company": company, "country": country,
+            "status": status, "date": date}
+
+
+def state(jobs=None, person=None, ai=None, cv=None):
+    return {
+        "jobs": jobs if jobs is not None else [],
+        "person": person if person is not None else {},
+        "ai": ai if ai is not None else {},
+        "cv": cv,
+    }
+
+
+PERSON = {"name": "Ada", "email": "ada@example.com", "phone": "+31 6 123", "location": "Enschede, NL",
+          "current_role": "", "experience": "", "strength_1": "", "strength_2": "", "strength_3": "",
+          "employer_context": "", "achievement_1": "", "achievement_2": "", "achievement_3": ""}
+AI = {"provider": "groq", "base_url": "https://api.groq.com/openai/v1", "model": "auto", "api_key": "k"}
+
+
+class RowIdentityTests(unittest.TestCase):
+    def test_identity_ignores_case_and_extra_spaces(self):
+        self.assertEqual(sc.row_identity(row(role="  dev ")), sc.row_identity(row(role="DEV")))
+
+    def test_identity_ignores_accents(self):
+        self.assertEqual(sc.row_identity(row(company="Résumé")), sc.row_identity(row(company="Resume")))
+
+    def test_identity_uses_date(self):
+        self.assertNotEqual(sc.row_identity(row(date="2026-01-01 09:00:00")),
+                             sc.row_identity(row(date="2026-01-02 09:00:00")))
+
+
+class MergeJobsTests(unittest.TestCase):
+    def setUp(self):
+        self.base = [row()]
+        self.remote = [row()]
+
+    def test_unchanged_on_both_sides(self):
+        merged, conflicts = sc.merge_jobs(self.base, self.base, self.remote)
+        self.assertEqual(merged, self.base)
+        self.assertEqual(conflicts, [])
+
+    def test_local_change_wins_when_remote_unchanged(self):
+        local = [row(status="Interviewing")]
+        merged, conflicts = sc.merge_jobs(self.base, local, self.remote)
+        self.assertEqual(merged[0]["status"], "Interviewing")
+        self.assertEqual(conflicts, [])
+
+    def test_remote_change_wins_when_local_unchanged(self):
+        remote = [row(status="Offer")]
+        merged, conflicts = sc.merge_jobs(self.base, self.base, remote)
+        self.assertEqual(merged[0]["status"], "Offer")
+        self.assertEqual(conflicts, [])
+
+    def test_both_changed_same_field_recorded_local_wins(self):
+        local = [row(status="Interviewing")]
+        remote = [row(status="Offer")]
+        merged, conflicts = sc.merge_jobs(self.base, local, remote)
+        self.assertEqual(merged[0]["status"], "Interviewing")  # local wins
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["type"], "job_field_conflict")
+        self.assertEqual(conflicts[0]["field"], "status")
+
+    def test_field_divergent_other_field_local_wins(self):
+        local = [row(country="Belgium")]
+        remote = [row(country="France")]
+        merged, conflicts = sc.merge_jobs(self.base, local, remote)
+        self.assertEqual(merged[0]["country"], "Belgium")
+        self.assertEqual(len(conflicts), 1)
+
+    def test_one_side_field_change_applied(self):
+        local = [row(country="Belgium")]
+        merged, _ = sc.merge_jobs(self.base, local, self.remote)
+        self.assertEqual(merged[0]["country"], "Belgium")
+
+    def test_local_delete_only(self):
+        merged, conflicts = sc.merge_jobs(self.base, [], self.remote)
+        self.assertEqual(merged, [])
+        self.assertEqual(conflicts, [])
+
+    def test_remote_delete_only(self):
+        merged, conflicts = sc.merge_jobs(self.base, self.base, [])
+        self.assertEqual(merged, [])
+        self.assertEqual(conflicts, [])
+
+    def test_delete_conflicts_with_remote_edit(self):
+        remote = [row(status="Rejected")]
+        merged, conflicts = sc.merge_jobs(self.base, [], remote)
+        # The modified row is kept; the conflict is recorded.
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["status"], "Rejected")
+        self.assertEqual(len(conflicts), 1)
+
+    def test_local_edit_conflicts_with_remote_delete(self):
+        local = [row(status="Rejected")]
+        merged, conflicts = sc.merge_jobs(self.base, local, [])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["status"], "Rejected")
+        self.assertEqual(len(conflicts), 1)
+
+    def test_both_add_same_row_records_conflict_local_wins(self):
+        extra = row(role="QA", company="Beta")
+        merged, conflicts = sc.merge_jobs([], [extra], [row(role="QA", company="Beta", status="Offer")])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["status"], "Applied")  # local wins
+        self.assertEqual(len(conflicts), 1)
+
+    def test_both_add_different_rows_kept(self):
+        a = row(role="QA", company="Beta")
+        b = row(role="PM", company="Gamma")
+        merged, conflicts = sc.merge_jobs([], [a], [b])
+        self.assertEqual(merged, [a, b])
+        self.assertEqual(conflicts, [])
+
+
+class MergeValueTests(unittest.TestCase):
+    def test_one_side_change(self):
+        base = {"name": "a"}
+        local = {"name": "a"}
+        remote = {"name": "c"}
+        value, conflict = sc.merge_value(base, local, remote)
+        self.assertEqual(value, {"name": "c"})
+        self.assertIsNone(conflict)
+
+    def test_both_changed_differing_records_conflict_local_wins(self):
+        base = {"name": "a"}
+        local = {"name": "b"}
+        remote = {"name": "c"}
+        value, conflict = sc.merge_value(base, local, remote)
+        self.assertEqual(value, {"name": "b"})
+        self.assertIsNotNone(conflict)
+        self.assertEqual(conflict["type"], "conflict")
+
+    def test_both_changed_same_value(self):
+        base = {"name": "a"}
+        local = {"name": "b"}
+        remote = {"name": "b"}
+        value, conflict = sc.merge_value(base, local, remote)
+        self.assertEqual(value, {"name": "b"})
+        self.assertIsNone(conflict)
+
+    def test_cv_bytes(self):
+        base = None
+        local = b"local"
+        remote = None
+        value, conflict = sc.merge_value(base, local, remote)
+        self.assertEqual(value, b"local")
+        self.assertIsNone(conflict)
+
+
+class MergeStatesTests(unittest.TestCase):
+    def test_jobs_and_scalars(self):
+        base = state([row()], PERSON, AI)
+        local = state([row(status="Interviewing")], dict(PERSON, name="local"), AI)
+        remote = state([row(status="Offer")], {"name": "remote"}, AI)
+        merged, report = sc.merge_states(base, local, remote)
+        self.assertEqual(merged["jobs"][0]["status"], "Interviewing")  # local wins conflict
+        # person: both sides changed differently -> conflict, local wins
+        self.assertEqual(merged["person"]["name"], "local")
+        self.assertEqual(report["job_conflicts"][0]["type"], "job_field_conflict")
+        self.assertTrue(report["person_conflict"])
+        self.assertFalse(report["ai_conflict"])
+        self.assertFalse(report["cv_conflict"])
+
+    def test_first_sync_base_empty(self):
+        merged, report = sc.merge_states(sc.empty_state(), state([row()], PERSON, AI), sc.empty_state())
+        self.assertEqual(merged["jobs"], [row()])
+        self.assertEqual(merged["person"], PERSON)
+        self.assertEqual(merged["ai"], AI)
+        self.assertFalse(any(report.values()))
+
+
+class StoreFileTests(unittest.TestCase):
+    def test_roundtrip_with_cv(self):
+        cv = b"%PDF-1.4 fake"
+        s = state([row()], PERSON, AI, cv=cv)
+        files = sc.state_to_store_files(s)
+        self.assertEqual(set(files), {"jobs.csv", "person.json", "ai_settings.json", "cv.pdf"})
+        back = sc.store_files_to_state(files)
+        self.assertEqual(back["jobs"], [row()])
+        self.assertEqual(back["person"], PERSON)
+        self.assertEqual(back["ai"], AI)
+        self.assertEqual(back["cv"], cv)
+
+    def test_state_without_cv_has_no_cv_file(self):
+        files = sc.state_to_store_files(state())
+        self.assertNotIn("cv.pdf", files)
+
+    def test_jobs_csv_is_utf8_bom_csv(self):
+        files = sc.state_to_store_files(state([row()]))
+        text = files["jobs.csv"].decode("utf-8-sig")
+        self.assertIn("Job Role,Company", text)
+
+    def test_store_files_to_state_reads_csv(self):
+        s = state([row()])
+        files = sc.state_to_store_files(s)
+        back = sc.store_files_to_state(files)
+        self.assertEqual(back["jobs"], [row()])
+
+
+class BaseSnapshotTests(unittest.TestCase):
+    def test_save_and_load(self):
+        s = state([row()], PERSON, AI, cv=b"%PDF-1.4")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "base.json"
+            sc.save_base(path, s)
+            back = sc.load_base(path)
+            self.assertEqual(back["jobs"], [row()])
+            self.assertEqual(back["person"], PERSON)
+            self.assertEqual(back["ai"], AI)
+            self.assertEqual(back["cv"], b"%PDF-1.4")
+
+    def test_load_missing(self):
+        self.assertIsNone(sc.load_base(Path(tempfile.mkdtemp()) / "nope.json"))
+
+    def test_load_invalid_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "base.json"
+            path.write_text("{not json", encoding="utf-8")
+            self.assertIsNone(sc.load_base(path))
+
+
+class ReadApplicationsTextTests(unittest.TestCase):
+    def test_roundtrip_via_bytes_writer(self):
+        from job_tracker_app import app_core as core
+        rows = [row()]
+        data = core.applications_to_csv_bytes(rows)
+        back, bad = core.read_applications_text(data.decode("utf-8-sig"), "")
+        self.assertEqual(bad, 0)
+        self.assertEqual(back, rows)
+
+    def test_read_applications_text_matches_file_reader(self):
+        from job_tracker_app import app_core as core
+        text = "Job Role,Company,Country,Status,Date Applied\r\n" \
+               "Dev,Acme,NL,Applied,2026-01-01 09:00:00\r\n"
+        back, bad = core.read_applications_text(text, "")
+        self.assertEqual(bad, 0)
+        self.assertEqual(back, [row()])
+
+
+class ParseRepoTests(unittest.TestCase):
+    def test_owner_repo(self):
+        self.assertEqual(parse_repo("MREnriza/jobtrackerprivate"), "MREnriza/jobtrackerprivate")
+
+    def test_full_url(self):
+        self.assertEqual(parse_repo("https://github.com/MREnriza/jobtrackerprivate.git"),
+                         "MREnriza/jobtrackerprivate")
+
+    def test_bad(self):
+        with self.assertRaises(ValueError):
+            parse_repo("https://github.com/MREnriza")
+
+
+class FakeResponse:
+    def __init__(self, payload, status=200):
+        self.payload = payload
+        self.status = status
+        self.headers = {}
+
+    def read(self):
+        if isinstance(self.payload, bytes):
+            return self.payload
+        return json.dumps(self.payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+
+class GitHubClientTests(unittest.TestCase):
+    def setUp(self):
+        self.client = GitHubClient("MREnriza/jobtrackerprivate", "secret")
+
+    def test_parse_repo_in_constructor(self):
+        self.assertEqual(self.client.repo, "MREnriza/jobtrackerprivate")
+
+    def test_missing_token_raises(self):
+        with self.assertRaises(ValueError):
+            GitHubClient("o/r", "")
+
+    def test_get_file_missing_returns_none(self):
+        import urllib.error
+        err = urllib.error.HTTPError("url", 404, "Not Found", None, io.BytesIO(b""))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            self.assertIsNone(self.client.get_file("jobs.csv"))
+
+    def test_get_file_returns_sha_and_bytes(self):
+        entry = {"sha": "abc", "content": base64.b64encode(b"hello").decode("ascii")}
+        seen = []
+
+        def fake_urlopen(req, timeout=None):
+            seen.append(req.full_url)
+            return FakeResponse(entry)
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            result = self.client.get_file("jobs.csv")
+        self.assertEqual(seen, ["https://api.github.com/repos/MREnriza/jobtrackerprivate/contents/jobs.csv"])
+        self.assertIsNotNone(result)
+        sha, data = result
+        self.assertEqual(sha, "abc")
+        self.assertEqual(data, b"hello")
+
+    def test_get_file_large_uses_raw(self):
+        entry = {"sha": "big", "content": "", "encoding": "none", "size": 5}
+        accepts = []
+
+        def fake_urlopen(req, timeout=None):
+            accepts.append(req.get_header("Accept"))
+            if len(accepts) == 1:
+                return FakeResponse(entry)
+            return FakeResponse(b"hello")
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            sha, data = self.client.get_file("cv.pdf")
+        self.assertEqual(sha, "big")
+        self.assertEqual(data, b"hello")
+        self.assertEqual(accepts[1], "application/vnd.github.raw")
+
+    def test_put_file_sends_base64(self):
+        sent = {}
+
+        def fake_urlopen(req, timeout=None):
+            sent["req"] = req
+            return FakeResponse({"content": {"sha": "new"}, "commit": {"sha": "commit"}})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            sha = self.client.put_file("jobs.csv", b"data", message="Sync jobs.csv")
+        self.assertEqual(sha, "new")
+        self.assertTrue(sent["req"].full_url.endswith("/contents/jobs.csv"))
+        body = json.loads(sent["req"].data.decode("utf-8"))
+        self.assertEqual(base64.b64decode(body["content"]), b"data")
+        self.assertEqual(body["message"], "Sync jobs.csv")
+        self.assertNotIn("sha", body)
+
+    def test_list_files_reads_contents(self):
+        calls = []
+
+        def fake_urlopen(req, timeout=None):
+            calls.append(req.full_url)
+            if req.full_url.endswith("/contents"):
+                return FakeResponse([{"name": "jobs.csv"}, {"name": "person.json"}])
+            return FakeResponse({"full_name": "MREnriza/jobtrackerprivate"})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(self.client.list_files(), ["jobs.csv", "person.json"])
+        self.assertEqual(calls[0], "https://api.github.com/repos/MREnriza/jobtrackerprivate")
+        self.assertEqual(calls[1], "https://api.github.com/repos/MREnriza/jobtrackerprivate/contents")
+
+    def test_list_files_empty_repo_returns_empty(self):
+        import urllib.error
+
+        def fake_urlopen(req, timeout=None):
+            if req.full_url.endswith("/contents"):
+                raise urllib.error.HTTPError(
+                    req.full_url, 404, "Not Found", None,
+                    io.BytesIO(b'{"message": "This repository is empty."}'))
+            return FakeResponse({"full_name": "MREnriza/jobtrackerprivate"})
+
+        with mock.patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            self.assertEqual(self.client.list_files(), [])
+
+    def test_list_files_repo_not_visible(self):
+        import urllib.error
+        err = urllib.error.HTTPError(
+            "url", 404, "Not Found", None, io.BytesIO(b'{"message": "Not Found"}'))
+        with mock.patch("urllib.request.urlopen", side_effect=err):
+            with self.assertRaises(GitHubAPIError):
+                self.client.list_files()
+
+
+class FakeClient:
+    """Minimal GitHub contents-API fake."""
+
+    def __init__(self, files):
+        self.files = files
+        self.puts = []
+        self.deletes = []
+
+    def get_file(self, path):
+        if path in self.files:
+            return ("sha-" + path, self.files[path])
+        return None
+
+    def put_file(self, path, data, sha=None, message=None):
+        self.puts.append((path, data))
+        self.files[path] = data
+        return "sha-" + path
+
+    def delete_file(self, path, message=None):
+        self.deletes.append(path)
+        self.files.pop(path, None)
+
+
+class SyncOnceTests(unittest.TestCase):
+    """End-to-end sync_once() with patched paths and a fake client."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="jt_sync_once_"))
+        cvdir = self.tmp / "userCV"
+        cvdir.mkdir()
+        (self.tmp / "job_tracker.csv").write_text(
+            "Job Role,Company,Country,Status,Date Applied\r\n"
+            "Dev,Acme,NL,Applied,2026-01-01 09:00:00\r\n")
+        (self.tmp / "user_details.json").write_text(json.dumps(PERSON))
+        (self.tmp / "ai_settings.json").write_text(json.dumps(AI))
+        (cvdir / "cv.pdf").write_bytes(b"%PDF-local")
+        (self.tmp / "sync_settings.json").write_text(json.dumps({"repo": "o/r", "token": "t"}))
+
+        self._patches = [
+            mock.patch.object(s_sync, "SYNC_SETTINGS_FILE", self.tmp / "sync_settings.json"),
+            mock.patch.object(s_sync, "BASE_FILE", self.tmp / ".sync_base.json"),
+            mock.patch.object(s_sync, "DATA_FILE", self.tmp / "job_tracker.csv"),
+            mock.patch.object(s_sync, "AI_CONFIG_FILE", self.tmp / "ai_settings.json"),
+            mock.patch.object(s_sync, "USER_CV_DIR", cvdir),
+            mock.patch.object(c, "USER_DETAILS_FILE", self.tmp / "user_details.json"),
+            mock.patch.object(c, "AI_CONFIG_FILE", self.tmp / "ai_settings.json"),
+            mock.patch.object(c, "USER_CV_DIR", cvdir),
+        ]
+        for patch in self._patches:
+            patch.start()
+        self.addCleanup(lambda: [patch.stop() for patch in self._patches])
+
+        self.client = FakeClient({})
+        self._client_patch = mock.patch.object(s_sync, "GitHubClient", lambda repo, token: self.client)
+        self._client_patch.start()
+        self.addCleanup(self._client_patch.stop)
+
+    def test_sync_pushes_local_state_and_applies_it(self):
+        report = s_sync.sync_once()
+        # All four store files were created in the (fake) remote.
+        self.assertEqual(sorted(path for path, _ in self.client.puts),
+                         ["ai_settings.json", "cv.pdf", "jobs.csv", "person.json"])
+        # The merged state was applied to the local data files.
+        rows, _ = c.read_applications(s_sync.DATA_FILE, blank_date="")
+        self.assertEqual(rows, [row()])
+        details = json.loads((self.tmp / "user_details.json").read_text(encoding="utf-8"))
+        self.assertEqual(details, PERSON)
+        cfg = json.loads((self.tmp / "ai_settings.json").read_text(encoding="utf-8"))
+        self.assertEqual(cfg, AI)
+        cv_path = self.tmp / "userCV" / "cv.pdf"
+        self.assertEqual(cv_path.read_bytes(), b"%PDF-local")
+        # The base snapshot was stored.
+        base = sc.load_base(self.tmp / ".sync_base.json")
+        self.assertIsNotNone(base)
+        self.assertEqual(base["jobs"], [row()])
+        # No conflicts on a first sync with an empty remote.
+        self.assertFalse(report["job_conflicts"] and report["job_conflicts"][0])
+
+
+if __name__ == "__main__":
+    unittest.main()

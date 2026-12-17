@@ -2159,7 +2159,15 @@ def read_applications(path, blank_date=""):
     rows is a list of dicts with keys role / company / country / status / date.
     Handles comma, semicolon, tab or pipe separated files and UTF-8 / Excel encodings.
     """
-    text = _read_text(path)
+    return read_applications_text(_read_text(path), blank_date)
+
+
+def read_applications_text(text, blank_date=""):
+    """Read CSV *text* and return (rows, bad_date_count).
+
+    Same rules as :func:`read_applications`; ``text`` may come from a file,
+    a string, or a downloaded blob (sync uses this for store CSVs).
+    """
     if not text.strip():
         return [], 0
 
@@ -2247,6 +2255,20 @@ def write_applications(path, records):
         except OSError:
             pass
         raise
+
+
+def applications_to_csv_bytes(records):
+    """Render records as CSV bytes (UTF-8 with BOM, as :func:`write_applications`).
+
+    Same header row and formula-injection guard as ``write_applications``;
+    used by the sync layer to build store ``jobs.csv`` without temp files.
+    """
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(HEADERS)
+    for r in records:
+        writer.writerow([_csv_safe_cell(r.get(k, "")) for k, _, _ in COLUMNS])
+    return ("\ufeff" + buffer.getvalue()).encode("utf-8")
 
 
 # --------------------------------------------------------------------------

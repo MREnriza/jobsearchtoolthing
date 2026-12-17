@@ -13,7 +13,7 @@ venv/
 build/
 dist/
 
-# Built executable: do NOT commit (~72 MB binary).
+# Built executable: do NOT commit (~90 MB binary).
 # Distribute it as a GitHub Release asset instead; anyone can also build it (see README).
 /release/*.exe
 !/release/.gitkeep

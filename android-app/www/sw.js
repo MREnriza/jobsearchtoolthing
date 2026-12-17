@@ -1,8 +1,8 @@
 /* Offline cache for the Job Tracker PWA shell (app code + shipped assets).
- * Bump VERSION whenever www/ changes so installed PWAs drop the old cache
+ * Bump CACHE whenever www/ changes so installed PWAs drop the old cache
  * on activation. Personal data lives in localStorage, never here, and
  * cross-origin requests (AI/posting fetches) are never intercepted. */
-const CACHE = "job-tracker-android-v1";
+const CACHE = "job-tracker-android-v2";
 const ASSETS = [
   "./",
   "./index.html",
@@ -11,6 +11,9 @@ const ASSETS = [
   "./core.js",
   "./docx.js",
   "./countries.js",
+  "./sync_core.js",
+  "./sync_api.js",
+  "./sync.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

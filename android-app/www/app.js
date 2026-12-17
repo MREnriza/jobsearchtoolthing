@@ -6,9 +6,12 @@
  *   jt.person.v1  { details, intro } contact + introduction profile
  *   jt.ai.v1      AI settings incl. API key (sent only to that provider)
  *   jt.cv.v1      { name, text } extracted CV text
- * There is no server or sync; files move only via explicit
- * Export/Import CSV and Backup/Restore user actions. All user-derived
- * text is rendered with textContent/createElement (no innerHTML sinks).
+ *   jt.sync.config  sync repo + GitHub token (only once configured)
+ *   jt.sync.base    last synced state (3-way merge base)
+ * Data moves off the device only via explicit Export/Import CSV,
+ * Backup/Restore actions, or the optional private GitHub sync
+ * (sync.js). All user-derived text is rendered with
+ * textContent/createElement (no innerHTML sinks).
  */
 const JT = window.JT;
 const JT_DOCX = window.JT_DOCX;
@@ -467,6 +470,15 @@ el("restore-input").addEventListener("change", async (e) => {
   renderCv();
   saveJobs(); renderJobs(); updateChecklist();
   toast("Backup restored.");
+});
+el("sync-btn").addEventListener("click", async () => {
+  if (!window.JT_SYNC_API || !window.JT_SYNC) { toast("Sync scripts failed to load.", true); return; }
+  try {
+    await window.runSync();
+    toast("Sync complete.");
+  } catch (err) {
+    toast("Sync failed: " + (err && err.message ? err.message : err), true);
+  }
 });
 
 // ------------------------------------------------------------------ companies
@@ -1033,3 +1045,28 @@ if ("serviceWorker" in navigator &&
     (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
   navigator.serviceWorker.register("sw.js").catch(() => {});
 }
+
+// ------------------------------------------------------------------ reload after sync
+// The sync orchestrator (sync.js) writes the store keys and then
+// dispatches "jt:sync-applied"; reload the app state from storage.
+function reloadFromStore() {
+  jobs = store.get("jt.jobs.v1", []);
+  if (!Array.isArray(jobs)) jobs = [];
+  const p = store.get("jt.person.v1", null);
+  person = p ? {
+    details: JT.normalizeUserDetails(p.details || {}),
+    intro: JT.normalizeIntroProfile(p.intro || {}),
+  } : { details: {}, intro: {} };
+  aiCfg = Object.assign({}, JT.DEFAULT_AI_CONFIG, store.get("jt.ai.v1", {}));
+  const c = store.get("jt.cv.v1", null);
+  cv = (c && typeof c.text === "string" && c.text) ? c : null;
+  renderJobs();
+  renderCv();
+  initPersonForms();
+  initAiForm();
+  updateChecklist();
+  refreshSuggestions();
+  saveJobs();
+  updateHistoryButtons();
+}
+window.addEventListener("jt:sync-applied", reloadFromStore);

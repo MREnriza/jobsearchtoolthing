@@ -596,6 +596,24 @@ class CoverLetterTab(ttk.Frame):
         self._refresh_cv_state()
         self._update_generate_state()
 
+    def reload(self):
+        """Re-read saved details, intro, and AI config from disk into the UI.
+
+        Used after a sync pulled new values from the remote repo.
+        """
+        try:
+            details = read_user_details()
+            for key, var in self.detail_vars.items():
+                var.set(details[key])
+            self._details_load_error = None
+            intro = read_intro_profile()
+            for key, var in self.intro_vars.items():
+                var.set(intro[key])
+            self._intro_load_error = None
+        except Exception:
+            pass
+        self.refresh()
+
     def _set_status(self, text, color=MUTED, *, is_default=False, disclaimer=False):
         self.status_var.set(text)
         self.status_label.configure(fg=color)

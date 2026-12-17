@@ -3,16 +3,20 @@
 Builds the three tabs (``JobTrackerTab``, ``CompaniesTab``,
 ``CoverLetterTab``) and shows one at a time via ``show_tab`` (which also
 binds/unbinds the Companies and Cover Letter tabs' global mouse-wheel
-scrolling as they are shown/hidden). ``main()``
+scrolling as they are shown/hidden). The top nav also has a **Sync**
+button (opens ``SyncDialog``) and one sync runs in the background at
+startup. ``main()``
 creates the window, sets DPI awareness/icon, makes sure ``user_data/``
 exists, and turns an unreadable applications CSV into a startup error
 dialog instead of a traceback.
 """
 import sys
+import threading
 import tkinter as tk
 import tkinter.font as tkfont
 from tkinter import ttk
 
+from . import sync
 from .app_core import (
     ACCENT,
     ACCENT_HOVER,
@@ -39,6 +43,7 @@ from .companies_tab import CompaniesTab
 from .dialogs import show_error
 from .cover_letter_tab import CoverLetterTab
 from .job_tracker_tab import JobTrackerTab
+from .sync_dialog import SyncDialog
 
 # Main application shell (top nav + pages)
 # --------------------------------------------------------------------------
@@ -67,6 +72,29 @@ class JobTrackerApp(ttk.Frame):
 
         # show initial tab after layout so size is known
         self.root.after(0, lambda: self.show_tab("jobs"))
+
+        # Pull the remote data (if configured) in the background.
+        self.start_background_sync()
+
+    def start_background_sync(self):
+        """Run one sync in a daemon thread; refresh tabs afterwards."""
+        def work():
+            try:
+                sync.sync_once()
+            except Exception:
+                return  # offline or not configured: keep local data
+            self.root.after(0, self._refresh_after_sync)
+
+        threading.Thread(target=work, daemon=True).start()
+
+    def _refresh_after_sync(self):
+        try:
+            if hasattr(self.job_tab, "reload"):
+                self.job_tab.reload()
+            if hasattr(self.cover_letter_tab, "reload"):
+                self.cover_letter_tab.reload()
+        except Exception:
+            pass
 
     def _build_nav(self):
         self._setup_style()
@@ -109,9 +137,14 @@ class JobTrackerApp(ttk.Frame):
             tabs, "Cover Letter Creation", lambda: self.show_tab("cover_letters")
         )
         self.nav_cover_letters.pack(side="left", padx=(8, 0))
+        self.nav_sync = self._make_nav_button(
+            tabs, "Sync", lambda: SyncDialog(self.root, on_synced=self._refresh_after_sync)
+        )
+        self.nav_sync.pack(side="left", padx=(8, 0))
         self._nav_buttons["jobs"] = self.nav_jobs
         self._nav_buttons["companies"] = self.nav_companies
         self._nav_buttons["cover_letters"] = self.nav_cover_letters
+        self._nav_buttons["sync"] = self.nav_sync
 
         # Hairline divider between the header layer and the canvas.
         tk.Frame(self, bg=BORDER, height=1).pack(fill="x")

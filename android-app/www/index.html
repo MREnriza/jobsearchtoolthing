@@ -5,7 +5,9 @@
   Three tab pages (Jobs / Companies / Cover letter) switched by the
   bottom tab bar in app.js. Scripts load in order at the end of body:
   countries.js (generated data) -> core.js (JT) -> docx.js (JT_DOCX)
-  -> app.js (module). All user text is rendered via textContent.
+  -> sync_core.js (JT_SYNC) -> sync_api.js (JT_SYNC_API)
+  -> sync.js (module) -> app.js (module). All user text is rendered
+  via textContent.
 -->
 <head>
 <meta charset="utf-8">
@@ -91,6 +93,7 @@
         <button id="import-csv-btn" class="btn" type="button">⬆ Import CSV…</button>
         <button id="backup-btn" class="btn" type="button">⬇ Backup (all data)</button>
         <button id="restore-btn" class="btn" type="button">⬆ Restore backup…</button>
+        <button id="sync-btn" class="btn" type="button">Sync</button>
       </div>
       <input id="import-csv-input" type="file" accept=".csv,text/csv,text/plain" hidden>
       <input id="restore-input" type="file" accept=".json,application/json" hidden>
@@ -272,6 +275,9 @@
 <script src="countries.js"></script>
 <script src="core.js"></script>
 <script src="docx.js"></script>
+<script src="sync_core.js"></script>
+<script src="sync_api.js"></script>
+<script type="module" src="sync.js"></script>
 <script type="module" src="app.js"></script>
 </body>
 </html>
