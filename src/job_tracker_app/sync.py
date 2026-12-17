@@ -207,7 +207,7 @@ def push_files(client, files):
             else:
                 client.put_file(name, data, message=f"Sync {name}")
         elif result is not None:
-            client.delete_file(name, message=f"Sync {name}")
+            client.delete_file(name, result[0], message=f"Sync {name}")
 
 
 # --------------------------------------------------------------------------

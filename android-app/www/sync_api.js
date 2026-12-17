@@ -135,8 +135,8 @@
       return result.content.sha;
     }
 
-    async deleteFile(path, message) {
-      const payload = { message: message || ("Delete " + path) };
+    async deleteFile(path, sha, message) {
+      const payload = { message: message || ("Delete " + path), sha: sha };
       await this._request("DELETE", "contents/" + path, JSON.stringify(payload));
     }
   }

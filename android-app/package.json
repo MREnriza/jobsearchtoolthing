@@ -1,6 +1,6 @@
 {
   "name": "job-tracker-android",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "private": true,
   "description": "Android (PWA + Capacitor) version of Job Tracker: track applications, browse Dutch companies, generate DOCX cover letters.",
   "type": "commonjs",

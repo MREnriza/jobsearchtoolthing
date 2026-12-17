@@ -458,7 +458,7 @@ underlying rules stay identical.
 ### Tests
 
 ```powershell
-py -m unittest discover -s tests -v   # desktop: 148 tests, non-GUI core, no network/display
+py -m unittest discover -s tests -v   # desktop: 149 tests, non-GUI core, no network/display
 cd android-app; npm test              # Android: 63 tests (core, DOCX, security, sync)
 ```
 
@@ -553,16 +553,16 @@ Full instructions: [`android-app/README.md`](android-app/README.md#build-the-apk
 
 ### Versioning
 
-The app version is **1.3.1** (the latest release is tagged `v1.3.1`).
+The app version is **1.3.2** (the latest release is tagged `v1.3.2`).
 It is deliberately repeated in four places and must be kept in sync
 when cutting a release:
 
 | Place | Value |
 |---|---|
-| `src/job_tracker_app/__init__.py` | `__version__ = "1.3.1"` |
-| `version_info.txt` | exe File/Product version (`1.3.1`) |
-| `android-app/package.json` | `"version": "1.3.1"` |
-| `android-app/android/app/build.gradle` | `versionName "1.3.1"`, `versionCode 10301` |
+| `src/job_tracker_app/__init__.py` | `__version__ = "1.3.2"` |
+| `version_info.txt` | exe File/Product version (`1.3.2`) |
+| `android-app/package.json` | `"version": "1.3.2"` |
+| `android-app/android/app/build.gradle` | `versionName "1.3.2"`, `versionCode 10302` |
 
 The APK's integer `versionCode` encodes the version as
 `major*10000 + minor*100 + patch`, so it always increases between

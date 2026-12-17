@@ -167,7 +167,7 @@
           await client.putFile(name, data, undefined, "Sync " + name);
         }
       } else if (existing) {
-        await client.deleteFile(name);
+        await client.deleteFile(name, existing.sha);
       }
     }
   }
@@ -215,6 +215,10 @@
 
     const base = JT_SYNC.loadBase() || JT_SYNC.emptyState();
     const local = readLocalState();
+    // The phone keeps CV text, not the PDF bytes, so it has nothing to
+    // compare: treat the CV as unchanged instead of a deletion (which
+    // would remove the shared CV from the repo and other devices).
+    if (local.cv == null && base.cv != null) local.cv = base.cv;
 
     const remoteFiles = await fetchRemoteFiles(client);
     const remote = Object.keys(remoteFiles).length

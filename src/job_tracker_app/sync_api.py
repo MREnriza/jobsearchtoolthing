@@ -158,9 +158,9 @@ class GitHubClient:
         except (TypeError, KeyError):
             raise GitHubAPIError(f"File write response missing sha: {path}")
 
-    def delete_file(self, path, message=None):
-        """Delete a file by path."""
-        payload = {"message": message or f"Delete {path}"}
+    def delete_file(self, path, sha, message=None):
+        """Delete a file by path (the contents API requires its sha)."""
+        payload = {"message": message or f"Delete {path}", "sha": sha}
         raw, _ = self._request("DELETE", f"contents/{path}", data=json.dumps(payload).encode("utf-8"))
         if raw is None:
             raise GitHubAPIError(f"Could not delete {path} (not found?)")

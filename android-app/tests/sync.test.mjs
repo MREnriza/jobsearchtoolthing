@@ -270,8 +270,10 @@ test("syncApi: listFiles reports an inaccessible repo", async () => {
 
 test("syncApi: file operations use the contents endpoint", async () => {
   const calls = [];
+  const bodies = [];
   await withFetch(async (url, options) => {
     calls.push([options.method, url]);
+    bodies.push(options.body);
     if (options.method === "GET") {
       return { ok: true, status: 200, json: async () => ({ sha: "abc", content: btoa("hi") }) };
     }
@@ -281,13 +283,15 @@ test("syncApi: file operations use the contents endpoint", async () => {
     const got = await client.getFile("jobs.csv");
     assert.equal(got.sha, "abc");
     assert.equal(await client.putFile("jobs.csv", new Uint8Array([104, 105])), "new");
-    await client.deleteFile("jobs.csv");
+    await client.deleteFile("jobs.csv", "abc");
   });
   assert.deepEqual(calls, [
     ["GET", "https://api.github.com/repos/o/r/contents/jobs.csv"],
     ["PUT", "https://api.github.com/repos/o/r/contents/jobs.csv"],
     ["DELETE", "https://api.github.com/repos/o/r/contents/jobs.csv"],
   ]);
+  // The contents API requires the file sha to delete.
+  assert.equal(JSON.parse(bodies[2]).sha, "abc");
 });
 
 test("syncApi: getFile falls back to the raw media type for large files", async () => {

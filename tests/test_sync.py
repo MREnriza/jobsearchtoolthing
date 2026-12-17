@@ -497,8 +497,8 @@ class FakeClient:
         self.files[path] = data
         return "sha-" + path
 
-    def delete_file(self, path, message=None):
-        self.deletes.append(path)
+    def delete_file(self, path, sha=None, message=None):
+        self.deletes.append((path, sha))
         self.files.pop(path, None)
 
 
@@ -577,6 +577,12 @@ class SyncOnceTests(unittest.TestCase):
         self.assertTrue(report["applied"])
         details = json.loads((self.tmp / "user_details.json").read_text(encoding="utf-8"))
         self.assertEqual(details["name"], "Remote")
+
+    def test_cv_delete_sends_sha(self):
+        s_sync.sync_once()
+        (self.tmp / "userCV" / "cv.pdf").unlink()  # CV genuinely removed
+        s_sync.sync_once()
+        self.assertEqual(self.client.deletes, [("cv.pdf", "sha-cv.pdf")])
 
 
 if __name__ == "__main__":
