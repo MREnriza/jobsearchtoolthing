@@ -1,0 +1,294 @@
+/* Job Tracker Android styles.
+ *
+ * Mobile-first Fluent light theme mirroring the desktop palette and
+ * status colours (see :root tokens below; desktop equivalents live in
+ * app_core.py / main._setup_style). Sections: app bar, cards/forms,
+ * job cards + status chips, companies, cover-letter cards, dialogs,
+ * toast, and the bottom tab bar. Keep tokens in sync with desktop. */
+:root {
+  --bg: #F5F5F5;
+  --surface: #FFFFFF;
+  --surface-alt: #FAFAFA;
+  --pressed: #EDEBE9;
+  --border: #E0E0E0;
+  --border-strong: #A6A6A6;
+  --text: #242424;
+  --muted: #616161;
+  --accent: #0F6CBD;
+  --accent-dark: #0F548C;
+  --danger: #C50F1F;
+  --success: #107C10;
+  --tabbar-h: 64px;
+}
+
+* { box-sizing: border-box; }
+
+html { -webkit-text-size-adjust: 100%; }
+
+body {
+  margin: 0;
+  overflow-x: hidden;
+  font-family: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+/* ---------- app bar ---------- */
+.appbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  padding-top: calc(12px + env(safe-area-inset-top, 0px));
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+.appbar-icon { width: 40px; height: 40px; border-radius: 9px; }
+.appbar h1 { font-size: 20px; margin: 0; font-weight: 600; }
+.appbar p { margin: 0; font-size: 13px; color: var(--muted); }
+
+main {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: 12px 12px calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 24px);
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.card h2 { font-size: 17px; margin: 0 0 10px; font-weight: 600; }
+.card h3 { font-size: 15px; margin: 14px 0 6px; }
+details.card summary { cursor: pointer; font-size: 15px; }
+details.card > *:not(summary) { margin-top: 10px; }
+
+label { display: block; font-size: 14px; font-weight: 600; margin-bottom: 10px; }
+label input, label select, label textarea { margin-top: 4px; }
+
+input:not([type="file"]), select, textarea {
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 44px;
+  padding: 10px 12px;
+  font: inherit;
+  font-size: 16px; /* >=16px prevents mobile zoom-on-focus */
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+}
+textarea { resize: vertical; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
+
+.btn {
+  appearance: none;
+  min-height: 44px;
+  padding: 9px 16px;
+  font: inherit;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.btn:active { background: var(--pressed); }
+.btn:disabled { opacity: 0.45; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.btn.primary:active { background: var(--accent-dark); }
+.btn.danger { color: var(--danger); }
+.btn.small { min-height: 36px; padding: 5px 10px; font-size: 13px; }
+.btn.big { width: 100%; min-height: 52px; font-size: 17px; }
+.btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+.row { display: flex; align-items: center; }
+.row.gap { gap: 8px; }
+.row.wrap { flex-wrap: wrap; }
+.row.between { justify-content: space-between; }
+.row.end { justify-content: flex-end; }
+.row .grow { flex: 1; min-width: 0; }
+.row > * { min-width: 0; }
+label.grow { flex: 1; }
+
+.hint { font-size: 13px; color: var(--muted); margin: 6px 0; }
+.muted { font-size: 13px; color: var(--muted); }
+.error-text { color: var(--danger); font-size: 14px; white-space: pre-wrap; }
+.warning {
+  background: #FFF4CE;
+  border: 1px solid #E6C87A;
+  color: #6B5310;
+  border-radius: 8px;
+  padding: 10px 12px;
+  font-size: 14px;
+}
+.empty { color: var(--muted); font-size: 14px; padding: 8px 0; }
+
+/* ---------- job list ---------- */
+.job-list { list-style: none; margin: 0; padding: 0; }
+.job-card {
+  border: 1px solid var(--border);
+  border-left: 5px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+  background: var(--surface-alt);
+}
+.job-card .role { font-weight: 600; font-size: 16px; }
+.job-card .meta { font-size: 13px; color: var(--muted); margin-top: 2px; }
+.job-card .actions { display: flex; gap: 8px; margin-top: 8px; }
+.chip {
+  display: inline-block;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  margin-top: 4px;
+}
+.st-Applied { background: #EAF1FB; color: #14406B; }
+.st-Interviewing { background: #EFE9F8; color: #432B7A; }
+.st-Offer { background: #FFF4E0; color: #7A4A00; }
+.st-Accepted { background: #E6F4EA; color: #0B4D1A; }
+.st-Rejected { background: #FDECEA; color: #8B1A1A; }
+.st-Withdrawn { background: #EDEBE9; color: #616161; font-style: italic; }
+.st-custom { background: var(--pressed); color: var(--text); }
+.job-card.border-Applied { border-left-color: #0F6CBD; }
+.job-card.border-Interviewing { border-left-color: #7B61C9; }
+.job-card.border-Offer { border-left-color: #E09A00; }
+.job-card.border-Accepted { border-left-color: #107C10; }
+.job-card.border-Rejected { border-left-color: #C50F1F; }
+.job-card.border-Withdrawn { border-left-color: #8A8886; }
+.edit-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
+
+/* ---------- companies ---------- */
+.sector { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; overflow: hidden; }
+.sector > button {
+  width: 100%;
+  min-height: 48px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  background: var(--surface-alt);
+  border: 0;
+  cursor: pointer;
+}
+.sector .count { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.sector .cards { padding: 8px; display: grid; gap: 8px; }
+.company-card {
+  text-align: left;
+  font: inherit;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  cursor: pointer;
+  width: 100%;
+}
+.company-card:active { background: var(--pressed); }
+.company-card .name { font-weight: 600; display: block; }
+.company-card .sub { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
+
+/* ---------- cover letter ---------- */
+.checklist { list-style: none; margin: 0 0 12px; padding: 0; font-size: 14px; }
+.checklist li { padding: 3px 0; }
+.checklist .ok { color: var(--success); font-weight: 700; }
+.checklist .todo { color: var(--muted); }
+pre#gen-preview {
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px;
+  font-family: inherit;
+  font-size: 14px;
+}
+
+/* ---------- tab bar ---------- */
+.tabbar {
+  position: fixed;
+  left: 0; right: 0; bottom: 0;
+  z-index: 30;
+  display: flex;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+.tabbar-btn {
+  flex: 1;
+  min-height: var(--tabbar-h);
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 19px;
+  color: var(--muted);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+}
+.tabbar-btn span { font-size: 11px; font-weight: 600; }
+.tabbar-btn.active { color: var(--accent); }
+
+/* ---------- dialogs & toast ---------- */
+dialog {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  max-width: min(92vw, 420px);
+  width: 100%;
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.4); }
+dialog h3 { margin-top: 0; }
+
+.toast {
+  position: fixed;
+  left: 16px; right: 16px;
+  bottom: calc(var(--tabbar-h) + env(safe-area-inset-bottom, 0px) + 12px);
+  z-index: 40;
+  background: #242424;
+  color: #fff;
+  border-radius: 10px;
+  padding: 12px 16px;
+  font-size: 14px;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);
+}
+.toast.error { background: var(--danger); }
+
+@media (min-width: 640px) {
+  .sector .cards { grid-template-columns: 1fr 1fr; }
+  #add-form { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+  #add-form .hint, #add-form .btn { grid-column: 1 / -1; }
+}
+
+/* Tablet widths (e.g. Galaxy Tab S7 FE, ~1050 CSS px portrait): use the
+ * extra room instead of a phone-width column. Phone layout (<900px)
+ * is unchanged. */
+@media (min-width: 900px) {
+  main { max-width: 960px; }
+  .job-list { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .job-card { margin-bottom: 0; }
+  .sector .cards { grid-template-columns: 1fr 1fr 1fr; }
+  .tabbar {
+    left: 50%; right: auto; transform: translateX(-50%);
+    width: min(960px, 100%);
+    border-left: 1px solid var(--border); border-right: 1px solid var(--border);
+  }
+  .toast { left: 50%; right: auto; transform: translateX(-50%); width: min(92vw, 720px); }
+}

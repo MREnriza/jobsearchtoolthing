@@ -1,7 +1,10 @@
 @echo off
 rem Job Tracker - run from source without PyInstaller (Windows).
-rem Creates a local .venv, installs the runtime dependencies (PyMuPDF, certifi),
-rem then starts the app. Double-click this file; no build step needed.
+rem Creates a local .venv (repo-local only; nothing global, no admin),
+rem installs the runtime dependencies (PyMuPDF, certifi), then starts
+rem the app via `python -m job_tracker_app` with PYTHONPATH=src.
+rem Double-click this file; no build step needed. Data lives in the
+rem repo's user_data\ folder (see README.md "Where your data lives").
 setlocal
 cd /d "%~dp0"
 

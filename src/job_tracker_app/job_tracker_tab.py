@@ -363,6 +363,13 @@ class ImportDialog(tk.Toplevel):
 # --------------------------------------------------------------------------
 
 class JobTrackerTab(ttk.Frame):
+    """Job Tracking tab: add form, filterable/sortable colour-coded table.
+
+    Records are dicts with an internal ``_id`` plus the five CSV fields.
+    Every row change is one snapshot-based undo activity and saves
+    immediately via ``save``; filters/sorts are view-only.
+    """
+
     def __init__(self, parent, root):
         super().__init__(parent, padding=(20, 16))
         self.root = root
@@ -412,6 +419,7 @@ class JobTrackerTab(ttk.Frame):
         return next((r for r in self.records if r["_id"] == iid), None)
 
     def save(self):
+        """Persist records atomically; False (with error dialog) if the file is locked."""
         try:
             write_applications(DATA_FILE, self.records)
             return True
@@ -458,6 +466,7 @@ class JobTrackerTab(ttk.Frame):
                 state="normal" if self._redo_stack else "disabled")
 
     def undo(self, event=None):
+        """Undo the last row change (committing any pending cell edit first)."""
         # Finishing the cell being edited first (if any) turns it into an
         # activity, which this undo then immediately reverts. If that
         # pending edit was rejected (invalid/empty), there is nothing new
@@ -479,6 +488,7 @@ class JobTrackerTab(ttk.Frame):
         return "break" if event is not None else None
 
     def redo(self, event=None):
+        """Redo the last undone row change (same pending-edit rule as undo)."""
         # As in undo(), leaving the edited cell commits it first; a real
         # edit there clears the redo stack, so redo then has nothing to do.
         # A rejected pending edit aborts the redo (see undo()).
@@ -757,6 +767,7 @@ class JobTrackerTab(ttk.Frame):
         self.tree.xview(*args)
 
     def flash(self, message):
+        """Show a transient status message (auto-clears after 6 seconds)."""
         if self._flash_job:
             self.after_cancel(self._flash_job)
         self.info_var.set(message)
@@ -772,6 +783,7 @@ class JobTrackerTab(ttk.Frame):
             self.refresh()
 
     def reset_filters(self, refresh=True):
+        """Clear search and all per-column filters (status back to All)."""
         self._muted = True
         for var in (self.search_var, self.f_role, self.f_company, self.f_country, self.f_date):
             var.set("")
@@ -781,6 +793,7 @@ class JobTrackerTab(ttk.Frame):
             self.refresh()
 
     def matches(self, rec):
+        """True if a record passes search-all and every per-column filter."""
         q = self.search_var.get().strip().lower()
         if q and not any(q in rec[key].lower() for key, _, _ in COLUMNS):
             return False
@@ -795,6 +808,7 @@ class JobTrackerTab(ttk.Frame):
         return True
 
     def sort_by(self, key):
+        """Sort by a column (again to reverse; dates start newest-first). View-only."""
         # Sorting is a view change, not an edit: it must not create an undo
         # step or clear the redo stack (refresh() only commits a cell edit
         # already in progress, which is an edit in its own right).
@@ -806,6 +820,7 @@ class JobTrackerTab(ttk.Frame):
         self.refresh()
 
     def status_options(self):
+        """Built-in statuses plus any custom statuses present in the data."""
         known = {s.lower() for s in DEFAULT_STATUSES}
         extra = sorted(
             {r["status"] for r in self.records if r["status"] and r["status"].lower() not in known},
@@ -814,6 +829,7 @@ class JobTrackerTab(ttk.Frame):
         return DEFAULT_STATUSES + extra
 
     def refresh(self):
+        """Rebuild the table from records + current filters/sort, committing any cell edit."""
         # Focus deliberately moved elsewhere (e.g. a filter field being
         # typed in) must not be stolen back to the tree by this commit.
         self._commit_editor(refresh=False, focus_tree=False)
@@ -912,6 +928,7 @@ class JobTrackerTab(ttk.Frame):
 
     # ------------------------------------------------------------- submit
     def submit(self):
+        """Add an application from the form (status Applied, timestamped now)."""
         # Finish any cell edit first (as import_csv does), so it becomes
         # its own earlier history entry instead of being committed
         # incidentally by the refresh() below, after the new row.
@@ -953,6 +970,7 @@ class JobTrackerTab(ttk.Frame):
 
     # ------------------------------------------------------------- delete
     def delete_selected(self, event=None):
+        """Delete selected rows after confirmation (undoable)."""
         selection = self.tree.selection()
         if not selection:
             messagebox.showinfo(APP_TITLE, "Select one or more rows in the table first.")
@@ -1162,6 +1180,7 @@ class JobTrackerTab(ttk.Frame):
 
     # --------------------------------------------------------------- import
     def import_csv(self):
+        """Import dialog: pick a file, then Add (dedupe) or Replace (backup first)."""
         self._commit_editor()
         dialog = ImportDialog(self.root)
         self.root.wait_window(dialog)

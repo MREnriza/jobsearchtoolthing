@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Job Tracker</string>
+    <string name="title_activity_main">Job Tracker</string>
+    <string name="package_name">app.jobtracker.android</string>
+    <string name="custom_url_scheme">app.jobtracker.android</string>
+</resources>

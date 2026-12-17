@@ -43,6 +43,12 @@ from .job_tracker_tab import JobTrackerTab
 # Main application shell (top nav + pages)
 # --------------------------------------------------------------------------
 class JobTrackerApp(ttk.Frame):
+    """Top-level shell: header navigation plus the three tab pages.
+
+    Builds all tabs eagerly at startup (so data files/folders are
+    created on first run) and shows one at a time via ``show_tab``.
+    """
+
     def __init__(self, root):
         super().__init__(root)
         self.root = root
@@ -275,6 +281,12 @@ class JobTrackerApp(ttk.Frame):
                 btn.configure(bg=SURFACE, fg="#424242", font=self._nav_font)
 
     def show_tab(self, name):
+        """Show tab ``"jobs"`` / ``"companies"`` / ``"cover_letters"``.
+
+        Re-clicking the active Companies/Cover Letter tab refreshes it.
+        Showing either of those binds its global mouse-wheel scrolling;
+        leaving unbinds it. Job tab focuses the role entry.
+        """
         tabs = {
             "jobs": self.job_tab,
             "companies": self.companies_tab,
@@ -312,6 +324,11 @@ class JobTrackerApp(ttk.Frame):
 
 
 def main():
+    """Create the window, ensure ``user_data/``, build the shell, run the loop.
+
+    An unreadable applications CSV becomes an error dialog (file left
+    untouched) instead of a traceback.
+    """
     if sys.platform == "win32":  # crisp text on high-DPI screens
         try:
             import ctypes

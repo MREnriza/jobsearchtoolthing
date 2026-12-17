@@ -1,0 +1,339 @@
+Company,Sector,Entity in IND sponsor list,KVK
+Adyen,Fintech,Adyen N.V.,34259528
+Mollie,Fintech,Mollie B.V.,30204462
+bunq,Fintech,bunq B.V.,54992060
+Buckaroo,Fintech,Buckaroo B.V.,4060983
+Airwallex,Fintech,Airwallex (Netherlands) B.V.,77519256
+DataSnipper,Fintech,DataSnipper B.V.,69343861
+Silverflow,Fintech,Silverflow B.V.,75705680
+Backbase,Fintech,Backbase B.V.,34192943
+Bitvavo,Fintech,Bitvavo B.V.,68743424
+BUX,Fintech,BUX Technology B.V.,58403787
+flatexDEGIRO,Fintech,flatex DEGIRO Bank Dutch Branch,82510245
+Mambu,Fintech,Mambu B.V.,81685181
+Ohpen,Fintech,OHPEN Technology B.V.,54158133
+Plaid,Fintech,"Plaid, B.V.",74716603
+Fourthline,Fintech,Fourthline,58905413
+Floryn,Fintech,Floryn B.V.,65970276
+Payvision,Fintech,Payvision B.V.,37078111
+MultiSafepay,Fintech,MultiSafepay B.V.,34156361
+ING,Fintech,ING Bank N.V.,33031431
+Rabobank,Fintech,Coöperatieve Rabobank U.A.,30046259
+ABN AMRO,Fintech,ABN AMRO Bank N.V.,34334259
+Triodos Bank,Fintech,Triodos Bank N.V.,30062415
+NIBC,Fintech,NIBC Bank N.V.,27032036
+Stripe,Fintech,Stripe Netherlands B.V.,66626641
+PayPal,Fintech,PayPal Limited,34318455
+Klarna,Fintech,Klarna B.V.,50315250
+Worldline,Fintech,Worldline N.V.,81217587
+equensWorldline,Fintech,equensWorldline N.V.,78527767
+Worldpay,Fintech,Worldpay B.V.,60494344
+Visa,Fintech,Visa Europe (Netherlands) B.V.,34304949
+Mastercard,Fintech,Mastercard Nederland,50304348
+Nuvei,Fintech,Nuvei (Netherlands) B.V.,68866771
+Exact,Fintech,Exact B.V.,27225828
+Wolters Kluwer,Fintech,Wolters Kluwer N.V.,33202517
+Topicus,Fintech,Topicus.Finance B.V.,63423715
+Temenos,Fintech,Temenos Holland B.V.,34130500
+Euronext,Fintech,Euronext Amsterdam N.V.,34138585
+Just Eat Takeaway.com,Foodtech,Takeaway.com Group B.V.,64441725
+Picnic,Foodtech,Picnic Technologies B.V.,68883471
+Flink,Foodtech,Flink Nederland B.V.,70667381
+HelloFresh,Foodtech,HelloFresh Benelux B.V.,54601312
+Getir,Foodtech,Getir B.V.,75897903
+Deliveroo,Foodtech,Deliveroo Netherlands B.V.,63605929
+Deliverect,Foodtech,Deliverect B.V.,80411088
+Crisp,Foodtech,Crisp,71482288
+Mosa Meat,Foodtech,Mosa Meat,66104742
+Protix,Foodtech,Protix B.V.,34354937
+Connecterra,Foodtech,Connecterra B.V.,61840491
+Oatly,Foodtech,Oatly Netherlands B.V.,73642746
+Beyond Meat,Foodtech,Beyond Meat EU B.V.,77010019
+Vivera,Foodtech,Vivera B.V.,61063827
+Lely,Foodtech,Lely Industries N.V.,24220073
+Priva,Foodtech,Priva B.V.,27218816
+Ahold Delhaize,Foodtech,Koninklijke Ahold Delhaize N.V.,35000363
+Albert Heijn,Foodtech,Albert Heijn B.V.,35012085
+Jumbo,Foodtech,Jumbo Supermarkt,16044409
+Unilever,Foodtech,Unilever Nederland,24269393
+FrieslandCampina,Foodtech,Koninklijke FrieslandCampina N.V.,11057544
+Heineken,Foodtech,Heineken N.V.,33011433
+Danone,Foodtech,Danone Nutricia Nederland B.V.,27090766
+Nestlé,Foodtech,Nestlé Nederland B.V.,33129581
+DSM-Firmenich,Foodtech,Koninklijke DSM N.V.,14022069
+ASML,"Semiconductors, hardware & deep tech",ASML Holding N.V.,17085815
+NXP Semiconductors,"Semiconductors, hardware & deep tech",NXP Semiconductors Netherlands B.V.,17070621
+ASM International,"Semiconductors, hardware & deep tech",ASM International N.V.,30037466
+BE Semiconductor Industries (Besi),"Semiconductors, hardware & deep tech",BE Semiconductor Industries N.V.,9092395
+Nexperia,"Semiconductors, hardware & deep tech",Nexperia B.V.,66264111
+Infineon,"Semiconductors, hardware & deep tech",Infineon Technologies Nijmegen B.V.,84491167
+Qualcomm,"Semiconductors, hardware & deep tech",Qualcomm Technologies Netherlands B.V.,56169841
+Applied Materials,"Semiconductors, hardware & deep tech",Applied Materials Europe B.V.,34062769
+Lam Research,"Semiconductors, hardware & deep tech",Lam Research International B.V.,9151553
+Tokyo Electron,"Semiconductors, hardware & deep tech",Tokyo Electron Europe Limited - Netherlands Branch,9150195
+Ampleon,"Semiconductors, hardware & deep tech",Ampleon Coöperatief U.A.,64552926
+Intel,"Semiconductors, hardware & deep tech",Intel Benelux B.V.,24134020
+Prodrive Technologies,"Semiconductors, hardware & deep tech",Prodrive Technologies B.V.,17105739
+VDL Enabling Technologies Group,"Semiconductors, hardware & deep tech",VDL Enabling Technologies Group Eindhoven B.V.,17088583
+Nearfield Instruments,"Semiconductors, hardware & deep tech",Nearfield Instruments B.V.,65040007
+SMART Photonics,"Semiconductors, hardware & deep tech",SMART Photonics B.V.,54843219
+Axelera AI,"Semiconductors, hardware & deep tech",AXELERA AI B.V.,82483027
+Carl Zeiss,"Semiconductors, hardware & deep tech",Carl Zeiss B.V.,32033579
+Thermo Fisher Scientific,"Semiconductors, hardware & deep tech",Thermo Fisher Scientific B.V.,32059695
+TKH Artificial Intelligence,"Semiconductors, hardware & deep tech",TKH Artificial Intelligence B.V.,88277801
+Signify,"Semiconductors, hardware & deep tech",Signify N.V.,65220692
+Philips,"Semiconductors, hardware & deep tech",Koninklijke Philips N.V.,17001910
+Qblox,"Semiconductors, hardware & deep tech",Qblox B.V.,72525053
+QuiX Quantum,"Semiconductors, hardware & deep tech",QuiX Quantum B.V.,73790788
+Single Quantum,"Semiconductors, hardware & deep tech",Single Quantum B.V.,54424089
+Orange Quantum Systems,"Semiconductors, hardware & deep tech",Orange Quantum Systems Operational B.V.,78254299
+QphoX,"Semiconductors, hardware & deep tech",QphoX B.V.,81967446
+Quantum Delta NL,"Semiconductors, hardware & deep tech",Stichting Quantum Delta NL,80387217
+Cadence,"Semiconductors, hardware & deep tech",Cadence Design Systems B.V.,17065436
+Synopsys,"Semiconductors, hardware & deep tech",Synopsys Netherlands B.V.,17267567
+Siemens,"Semiconductors, hardware & deep tech",Siemens Nederland N.V.,27015771
+TMC,"Semiconductors, hardware & deep tech",TMC Software,17128457
+Sioux,"Semiconductors, hardware & deep tech",Sioux Expats B.V.,73761966
+Apple,"Semiconductors, hardware & deep tech",Apple Benelux B.V.,30063224
+Samsung Electronics,"Semiconductors, hardware & deep tech",Samsung Electronics Benelux B.V.,27157139
+Huawei,"Semiconductors, hardware & deep tech",Huawei Technologies (Netherlands) B.V.,34219858
+HP,"Semiconductors, hardware & deep tech",HP Nederland B.V.,62544721
+Cisco,"Semiconductors, hardware & deep tech",Cisco Netherlands B.V.,78517273
+Canon Production Printing,"Semiconductors, hardware & deep tech",Canon Production Printing Netherlands B.V.,12002662
+Robert Bosch,"Semiconductors, hardware & deep tech",Robert Bosch B.V.,33190908
+TomTom,"Semiconductors, hardware & deep tech",TomTom International B.V.,34076599
+Booking.com,"Big tech, cloud & enterprise software",Booking.com B.V.,31047344
+Google,"Big tech, cloud & enterprise software",Google Netherlands B.V.,34198589
+Microsoft,"Big tech, cloud & enterprise software",Microsoft B.V.,34061536
+Amazon / AWS,"Big tech, cloud & enterprise software","Amazon Web Services EMEA SARL, Dutch Branch",68579780
+Meta (Facebook Netherlands),"Big tech, cloud & enterprise software",Facebook Netherlands B.V.,51401282
+Netflix,"Big tech, cloud & enterprise software",Netflix International B.V.,62266519
+Oracle,"Big tech, cloud & enterprise software",Oracle Nederland,30096087
+SAP,"Big tech, cloud & enterprise software",SAP Nederland B.V.,16053535
+Adobe,"Big tech, cloud & enterprise software",Adobe Systems Benelux B.V.,33266509
+IBM,"Big tech, cloud & enterprise software",IBM Nederland B.V.,33054214
+ServiceNow,"Big tech, cloud & enterprise software",ServiceNow Nederland B.V.,53045998
+Workday,"Big tech, cloud & enterprise software",Workday B.V.,53679660
+Atlassian,"Big tech, cloud & enterprise software",Atlassian B.V.,34311373
+GitLab,"Big tech, cloud & enterprise software",GitLab B.V.,60034831
+Databricks,"Big tech, cloud & enterprise software",Databricks,51208121
+Snowflake,"Big tech, cloud & enterprise software",Snowflake Computing Netherlands B.V.,73059277
+Datadog,"Big tech, cloud & enterprise software",Datadog Netherlands B.V.,77823664
+MongoDB,"Big tech, cloud & enterprise software",MongoDB Netherlands B.V.,66500842
+Elastic,"Big tech, cloud & enterprise software",elasticsearch B.V.,54656230
+Cloudflare,"Big tech, cloud & enterprise software",Cloudflare Netherlands B.V.,82497060
+Twilio,"Big tech, cloud & enterprise software",Twilio Netherlands B.V.,73420514
+MessageBird (Bird),"Big tech, cloud & enterprise software",Messagebird B.V.,51874474
+Okta,"Big tech, cloud & enterprise software",Okta Identity Netherlands B.V.,77029720
+Splunk,"Big tech, cloud & enterprise software",Splunk Services Netherlands B.V.,56965761
+Dynatrace,"Big tech, cloud & enterprise software",Dynatrace B.V.,33227492
+Qlik,"Big tech, cloud & enterprise software",QlikTech Netherlands B.V.,34239051
+Pegasystems,"Big tech, cloud & enterprise software",Pegasystems B.V.,34301840
+Anaplan,"Big tech, cloud & enterprise software",Anaplan Nederland B.V.,59187352
+HubSpot,"Big tech, cloud & enterprise software",HubSpot Netherlands B.V.,86156349
+Samsara,"Big tech, cloud & enterprise software",Samsara Nederland B.V.,84377577
+BlackLine,"Big tech, cloud & enterprise software",BlackLine International B.V.,52094030
+Mimecast,"Big tech, cloud & enterprise software",Mimecast Netherlands B.V.,30214369
+Morningstar,"Big tech, cloud & enterprise software",Morningstar Holland,34139006
+Visma,"Big tech, cloud & enterprise software",Visma Raet B.V.,32097068
+Unit4,"Big tech, cloud & enterprise software",Unit4 Group Holding B.V.,82220123
+Planon,"Big tech, cloud & enterprise software",Planon BV,10145547
+Bynder,"Big tech, cloud & enterprise software",Bynder B.V.,56995229
+Sitecore,"Big tech, cloud & enterprise software",Sitecore Nederland B.V.,30245580
+Framer,"Big tech, cloud & enterprise software",Framer B.V.,59920637
+Lucid (Lucidchart),"Big tech, cloud & enterprise software",Lucidchart B.V.,72481617
+Dealroom.co,"Big tech, cloud & enterprise software",Dealroom.co B.V.,59237368
+NVIDIA,"Big tech, cloud & enterprise software",NVIDIA Dutch B.V.,57653232
+Dataiku,"Big tech, cloud & enterprise software",Dataiku B.V.,83000828
+Weaviate,"Big tech, cloud & enterprise software",Weaviate B.V.,75231824
+DeepL,"Big tech, cloud & enterprise software",DeepL NL B.V.,84080930
+Mistral AI,"Big tech, cloud & enterprise software",Mistral AI NL B.V.,99923777
+Personio,"Big tech, cloud & enterprise software",Personio SE & Co. KG,87101416
+Deel,"Big tech, cloud & enterprise software",Deel Nederland B.V.,82007594
+Remote,"Big tech, cloud & enterprise software",Remote B.V.,76389197
+Perk (TravelPerk),"Big tech, cloud & enterprise software",Perk Netherlands B.V.,84480742
+Optiver,"Big tech, cloud & enterprise software",Optiver Holding B.V.,33186961
+IMC,"Big tech, cloud & enterprise software",IMC B.V.,33212299
+Flow Traders,"Big tech, cloud & enterprise software",Flow Traders B.V.,33223268
+bol.com,"E-commerce, marketplaces & platforms",Bol.com B.V.,32147382
+Coolblue,"E-commerce, marketplaces & platforms",Coolblue B.V.,24330087
+Marktplaats,"E-commerce, marketplaces & platforms",Marktplaats B.V.,28058712
+eBay,"E-commerce, marketplaces & platforms",eBay International Management B.V.,71993312
+Zalando,"E-commerce, marketplaces & platforms",Zalando Logistics Operations Netherlands B.V.,72853891
+Wehkamp,"E-commerce, marketplaces & platforms",Wehkamp Retail Group B.V.,27109571
+Catawiki,"E-commerce, marketplaces & platforms",Catawiki B.V.,1131735
+Vinted,"E-commerce, marketplaces & platforms",Vinted B.V.,64193632
+Otrium,"E-commerce, marketplaces & platforms",Otrium B.V.,63996901
+Alibaba,"E-commerce, marketplaces & platforms",Alibaba (Netherlands) B.V.,65271505
+AliExpress,"E-commerce, marketplaces & platforms",AliExpress International (Netherlands) B.V.,91662834
+Airbnb,"E-commerce, marketplaces & platforms",Airbnb Netherlands B.V.,72077166
+Expedia,"E-commerce, marketplaces & platforms",Expedia.nl. B.V.,34204970
+Funda,"E-commerce, marketplaces & platforms",Funda Real Estate B.V.,34242436
+Shopify,"E-commerce, marketplaces & platforms",Shopify Commerce Netherlands B.V.,82284059
+Lightspeed,"E-commerce, marketplaces & platforms",Lightspeed Netherlands B.V.,17229470
+Sendcloud,"E-commerce, marketplaces & platforms",SendCloud B.V.,66572959
+Spotify,"E-commerce, marketplaces & platforms",Spotify Netherlands B.V.,34388788
+LinkedIn,"E-commerce, marketplaces & platforms",LinkedIn Netherlands B.V.,34370729
+Pinterest,"E-commerce, marketplaces & platforms",Pinterest Netherlands B.V.,77659457
+TikTok,"E-commerce, marketplaces & platforms",TikTok Technologies Netherlands B.V.,88147843
+Snap,"E-commerce, marketplaces & platforms",Snap B.V.,67777538
+Twitter / X,"E-commerce, marketplaces & platforms",Twitter Netherlands B.V.,56672179
+Uber,"E-commerce, marketplaces & platforms",Uber B.V.,56317441
+Bolt,"E-commerce, marketplaces & platforms",Bolt Europe B.V.,76609391
+Lime,"E-commerce, marketplaces & platforms",Lime Network B.V.,72024100
+Bird Rides,"E-commerce, marketplaces & platforms",Bird Rides Europe B.V.,70872120
+Guerrilla Games,"Gaming, media & adtech",Guerrilla B.V.,34189949
+Nixxes Software,"Gaming, media & adtech",Nixxes Software B.V.,30158292
+Triumph Studios,"Gaming, media & adtech",Triumph Studios B.V.,24280793
+Electronic Arts,"Gaming, media & adtech",Electronic Arts Nederland B.V.,24276634
+Activision Blizzard,"Gaming, media & adtech",Activision Blizzard International B.V.,34324431
+Take-Two Interactive,"Gaming, media & adtech",Take Two Interactive Benelux B.V.,34177468
+Sony Europe,"Gaming, media & adtech",Sony Europe B.V.,71682147
+Warner Bros.,"Gaming, media & adtech",Warner Bros. Entertainment Nederland B.V.,33042612
+Banijay Benelux,"Gaming, media & adtech",Banijay Benelux Holding B.V.,61823147
+RTL Nederland,"Gaming, media & adtech",RTL Nederland B.V.,32105893
+Talpa Technology,"Gaming, media & adtech",Talpa Technology B.V.,72133481
+DPG Media,"Gaming, media & adtech",DPG Media B.V.,34172906
+Mediahuis Nederland,"Gaming, media & adtech",Mediahuis Nederland B.V.,34283848
+Criteo,"Gaming, media & adtech",CRITEO B.V.,52465624
+Adform,"Gaming, media & adtech",Adform B.V.,64055302
+The Trade Desk,"Gaming, media & adtech","The Trade Desk GmbH, Netherlands Branch",95605657
+WPP Media,"Gaming, media & adtech",WPP Media B.V.,34108169
+VML,"Gaming, media & adtech",VML Netherlands B.V.,32092788
+Fox-IT (NCC Group),Cybersecurity,Fox-IT,27301624
+Northwave,Cybersecurity,Northwave Nederland B.V.,30212330
+Eye Security,Cybersecurity,Eye Security B.V.,88574903
+Orange Cyberdefense,Cybersecurity,Orange Cyberdefense Netherlands B.V.,24432272
+Palo Alto Networks,Cybersecurity,Palo Alto Networks (Netherlands) B.V.,54620074
+CrowdStrike,Cybersecurity,CrowdStrike (Netherlands) B.V.,67285929
+Fortinet,Cybersecurity,Fortinet B.V.,32156993
+Darktrace,Cybersecurity,Darktrace Netherlands B.V.,63964228
+Zscaler,Cybersecurity,Zscaler Netherlands B.V.,67202829
+Cato Networks,Cybersecurity,Cato Networks (EU) B.V.,80906036
+SentinelOne,Cybersecurity,SentinelOne B.V.,78312949
+Avast (Gen Digital),Cybersecurity,Avast Software B.V.,59827874
+Thales,Cybersecurity,Thales Nederland,6061578
+Capgemini,IT services & consulting,Capgemini Nederland B.V.,30053172
+Accenture,IT services & consulting,Accenture B.V.,34156015
+Atos,IT services & consulting,Atos Netherlands B.V.,88539342
+CGI,IT services & consulting,CGI Nederland B.V.,33136004
+Cognizant,IT services & consulting,Cognizant Technology Solutions Benelux B.V.,17101092
+Sogeti,IT services & consulting,Sogeti Nederland B.V.,30200252
+Sopra Steria,IT services & consulting,Sopra Steria Nederland B.V.,30086514
+NTT DATA,IT services & consulting,NTT DATA Business Solutions B.V.,17263186
+Fujitsu,IT services & consulting,Fujitsu Technology Solutions B.V.,30089204
+Kyndryl,IT services & consulting,Kyndryl Nederland B.V.,81589689
+DXC Technology,IT services & consulting,DXC Technology,33239071
+Unisys,IT services & consulting,Unisys Nederland N.V.,33000201
+EPAM,IT services & consulting,EPAM Systems Netherlands B.V.,58048375
+Thoughtworks,IT services & consulting,Thoughtworks Netherlands B.V.,72270616
+Luxoft,IT services & consulting,Luxoft Netherlands B.V.,65429222
+Infosys,IT services & consulting,Infosys Limited,34158909
+Tata Consultancy Services,IT services & consulting,Tata Consultancy Services Netherlands B.V.,33237130
+Wipro,IT services & consulting,Wipro Limited,34184353
+HCLTech,IT services & consulting,HCL Technologies B.V.,58805206
+Tech Mahindra,IT services & consulting,Tech Mahindra IT Services NL,17145728
+Mphasis,IT services & consulting,Mphasis Europe B.V.,34106059
+Hexaware,IT services & consulting,Netherlands Hexaware Technologies,34233511
+Zensar,IT services & consulting,Zensar Information Technologies B.V.,77999940
+Persistent Systems,IT services & consulting,Persistent Systems Limited,24417793
+Tata Elxsi,IT services & consulting,Tata Elxsi Limited,62969145
+Centric,IT services & consulting,Centric Netherlands B.V.,24181890
+Xebia,IT services & consulting,Xebia Nederland B.V.,32102575
+Schuberg Philis,IT services & consulting,Schuberg Philis B.V.,34116400
+ilionx,IT services & consulting,IlionX Group B.V.,24335617
+Info Support,IT services & consulting,Info Support B.V.,30135370
+Bright Cape,IT services & consulting,Bright Cape B.V.,61603244
+Cegeka,IT services & consulting,Cegeka Nederland,30091566
+Conclusion,IT services & consulting,Conclusion Xforce B.V.,30195258
+Deloitte,IT services & consulting,Deloitte Accountancy & Advies B.V.,57666954
+PwC,IT services & consulting,PricewaterhouseCoopers Advisory N.V.,34180287
+EY,IT services & consulting,EY Nederland B.V.,92702597
+KPMG,IT services & consulting,KPMG Staffing & Facility Services B.V.,34153861
+McKinsey,IT services & consulting,McKinsey & Company Netherlands,33114342
+BCG,IT services & consulting,The Boston Consulting Group B.V.,31040324
+Bain & Company,IT services & consulting,Bain & Company Netherlands LLC,33293447
+Oliver Wyman,IT services & consulting,Oliver Wyman B.V.,33273224
+Roland Berger,IT services & consulting,Roland Berger Strategy Consultants B.V.,34166316
+KPN,"Telecom, data centres & network",KPN,27124701
+VodafoneZiggo (Ziggo),"Telecom, data centres & network",Ziggo B.V.,37026706
+Vodafone Libertel,"Telecom, data centres & network",Vodafone Libertel B.V.,14052264
+Odido,"Telecom, data centres & network",Odido Netherlands B.V.,33265679
+Equinix,"Telecom, data centres & network",Equinix (Netherlands) B.V.,24429748
+Digital Realty / InterXion,"Telecom, data centres & network",Digital Realty Netherlands B.V.,66632463
+Eurofiber,"Telecom, data centres & network",Eurofiber Nederland,34134377
+Nebius,"Telecom, data centres & network",Nebius B.V.,51515539
+Nokia,"Telecom, data centres & network",Nokia Solutions and Networks B.V.,34259706
+Ericsson,"Telecom, data centres & network",Ericsson Telecommunicatie B.V.,18003683
+Juniper Networks,"Telecom, data centres & network",Juniper Networks International B.V.,55416810
+Orange Business,"Telecom, data centres & network",Orange Business Netherlands B.V.,33282975
+Deutsche Telekom GBS,"Telecom, data centres & network",Deutsche Telekom Global Business Solutions Nederland B.V.,76706532
+RIPE NCC,"Telecom, data centres & network",Réseaux IP Européens Network Coordination Centre (RIPE NCC),40539632
+Siemens Healthineers,Health tech & medtech,Siemens Healthineers Nederland B.V.,92289657
+Medtronic,Health tech & medtech,Medtronic B.V.,14023267
+Elekta,Health tech & medtech,Elekta B.V.,17097384
+GE Healthcare,Health tech & medtech,GE Healthcare,17064140
+Canon Medical Informatics Europe,Health tech & medtech,Canon Medical Informatics Europe B.V.,27288635
+Illumina,Health tech & medtech,illumina Netherlands B.V.,17188953
+10x Genomics,Health tech & medtech,10X Genomics B.V.,68933223
+Qiagen,Health tech & medtech,Qiagen N.V.,12036979
+Roche,Health tech & medtech,Roche Diagnostics Nederland B.V.,39035097
+Stryker,Health tech & medtech,Stryker Nederland B.V.,17095884
+Boston Scientific,Health tech & medtech,Boston Scientific International B.V.,14633083
+Abbott,Health tech & medtech,Abbott B.V.,33179692
+Nedap,Health tech & medtech,Nedap N.V.,8013836
+ZorgDomein,Health tech & medtech,ZorgDomein Nederland B.V.,34142150
+Topicus.Healthcare,Health tech & medtech,Topicus.Healthcare B.V.,64768147
+Zivver,Health tech & medtech,ZIVVER Holding B.V.,62937057
+Luscii,Health tech & medtech,Luscii healthtech B.V.,53119843
+Pfizer,Health tech & medtech,Pfizer B.V.,34087728
+MSD,Health tech & medtech,Merck Sharp & Dohme B.V.,34028461
+Janssen (Johnson & Johnson),Health tech & medtech,Janssen Vaccines & Prevention B.V.,28074607
+AstraZeneca,Health tech & medtech,AstraZeneca B.V.,24234576
+Bayer,Health tech & medtech,Bayer B.V.,30048949
+Sanofi,Health tech & medtech,Sanofi B.V.,32050737
+Takeda,Health tech & medtech,Takeda Nederland B.V.,34035387
+UCB,Health tech & medtech,UCB Pharma B.V.,20049189
+Sandoz,Health tech & medtech,Sandoz B.V.,32029918
+Pharming,Health tech & medtech,Pharming Group N.V.,28048592
+Galapagos,Health tech & medtech,Galapagos B.V,28083700
+Tesla,"Energy, climate & mobility tech",Tesla Motors Netherlands B.V.,52601196
+BYD,"Energy, climate & mobility tech",Byd Europe B.V.,24288673
+Lucid Motors,"Energy, climate & mobility tech",Lucid Europe B.V.,82509654
+Rivian,"Energy, climate & mobility tech",Rivian Netherlands B.V.,80956661
+NIO,"Energy, climate & mobility tech",NIO Netherlands B.V.,84538066
+Stellantis,"Energy, climate & mobility tech",Stellantis N.V.,60372958
+DAF Trucks,"Energy, climate & mobility tech",DAF Trucks N.V.,17078445
+Alfen,"Energy, climate & mobility tech",Alfen N.V.,64462846
+Fastned,"Energy, climate & mobility tech",Fastned B.V.,54606179
+Allego,"Energy, climate & mobility tech",Allego B.V.,54100038
+Heliox,"Energy, climate & mobility tech",Heliox Power Driven B.V.,56482493
+ChargePoint,"Energy, climate & mobility tech",ChargePoint Network (Netherlands) B.V.,66828147
+Shell,"Energy, climate & mobility tech",Shell Global Solutions International B.V.,27155370
+TenneT,"Energy, climate & mobility tech",TenneT TSO,9155985
+Alliander,"Energy, climate & mobility tech",Alliander N.V.,34108286
+Stedin,"Energy, climate & mobility tech",Stedin Netbeheer B.V.,24289101
+Enphase Energy,"Energy, climate & mobility tech",Enphase Energy NL B.V.,66057167
+Vestas,"Energy, climate & mobility tech",Vestas Benelux B.V.,30151792
+Siemens Energy,"Energy, climate & mobility tech",Siemens Energy B.V.,53745175
+Siemens Mobility,"Energy, climate & mobility tech",Siemens Mobility B.V.,71002693
+Sustainalytics,"Energy, climate & mobility tech",Sustainalytics B.V.,30179673
+HERE Technologies,"Energy, climate & mobility tech",HERE Europe B.V.,17168515
+NS Groep,"Energy, climate & mobility tech",NS Groep N.V.,30124358
+Airbus,"Aerospace, defence, space & logistics tech",Airbus Netherlands B.V.,28086907
+Fokker Services,"Aerospace, defence, space & logistics tech",Fokker Services B.V.,20083483
+Saab,"Aerospace, defence, space & logistics tech",Saab Air Traffic Management Nederland B.V.,81122373
+Lockheed Martin,"Aerospace, defence, space & logistics tech",Lockheed Martin Global Inc.,34379390
+Boeing,"Aerospace, defence, space & logistics tech",Boeing Netherlands B.V.,34247907
+Palantir,"Aerospace, defence, space & logistics tech",Palantir Technologies NL,50267108
+Damen,"Aerospace, defence, space & logistics tech",Damen Research Development & Innovation B.V.,84607343
+ISISpace,"Aerospace, defence, space & logistics tech",Isispace II B.V.,53231279
+TNO,"Aerospace, defence, space & logistics tech",Nederlandse Organisatie voor toegepast-natuurwetenschappelijk onderzoek TNO,27376655
+Fugro,"Aerospace, defence, space & logistics tech",Fugro Innovation & Technology B.V.,34048179
+Vanderlande,"Aerospace, defence, space & logistics tech",Vanderlande Industries B.V.,16017956
+Flexport,"Aerospace, defence, space & logistics tech",Flexport Group B.V.,64391043
+project44,"Aerospace, defence, space & logistics tech",Project44 B.V.,81471068
+PostNL,"Aerospace, defence, space & logistics tech",Koninklijke PostNL B.V.,27124700
+DHL,"Aerospace, defence, space & logistics tech",DHL Supply Chain (Netherlands) B.V.,24168570
+KLM,"Aerospace, defence, space & logistics tech",Koninklijke Luchtvaart Maatschappij N.V.,33014286
+Royal Schiphol Group,"Aerospace, defence, space & logistics tech",Royal Schiphol Group N.V.,34029174

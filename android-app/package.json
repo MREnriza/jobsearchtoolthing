@@ -1,0 +1,21 @@
+{
+  "name": "job-tracker-android",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android (PWA + Capacitor) version of Job Tracker: track applications, browse Dutch companies, generate DOCX cover letters.",
+  "type": "commonjs",
+  "scripts": {
+    "test": "node --test tests/core.test.mjs tests/docx.test.mjs tests/security.test.mjs",
+    "sync": "cap sync",
+    "build:apk": "cap sync && cd android && gradlew.bat assembleDebug",
+    "vendor:pdfjs": "node tools/vendor_pdfjs.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "pdfjs-dist": "4.10.38"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.6.11"
+  }
+}

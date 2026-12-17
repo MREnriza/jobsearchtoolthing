@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<!--
+  Job Tracker (Android/PWA) page structure.
+  Three tab pages (Jobs / Companies / Cover letter) switched by the
+  bottom tab bar in app.js. Scripts load in order at the end of body:
+  countries.js (generated data) -> core.js (JT) -> docx.js (JT_DOCX)
+  -> app.js (module). All user text is rendered via textContent.
+-->
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F6CBD">
+<title>Job Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="appbar">
+  <img class="appbar-icon" src="icons/icon-192.png" alt="">
+  <div>
+    <h1>Job Tracker</h1>
+    <p id="appbar-subtitle">Your applications, companies and cover letters</p>
+  </div>
+</header>
+
+<main>
+  <!-- ======================= JOB TRACKING ======================= -->
+  <section id="tab-jobs" class="tab-page">
+    <div class="card">
+      <h2>Add application</h2>
+      <form id="add-form" autocomplete="off">
+        <label>Job Role *
+          <input id="add-role" name="role" required placeholder="e.g. Software Engineer">
+        </label>
+        <label>Company *
+          <input id="add-company" name="company" required list="company-suggestions" placeholder="e.g. ASML">
+        </label>
+        <label>Country *
+          <input id="add-country" name="country" required list="country-suggestions" placeholder="e.g. Netherlands">
+        </label>
+        <label>Status
+          <select id="add-status"></select>
+        </label>
+        <p class="hint">Status starts as “Applied” and the current date/time is recorded automatically.</p>
+        <button type="submit" class="btn primary big">＋ Add application</button>
+      </form>
+      <datalist id="company-suggestions"></datalist>
+      <datalist id="country-suggestions"></datalist>
+      <datalist id="status-suggestions"></datalist>
+    </div>
+
+    <div class="card">
+      <div class="row between">
+        <h2 id="jobs-heading">Applications</h2>
+        <div class="row gap">
+          <button id="undo-btn" class="btn" type="button" disabled>↩ Undo</button>
+          <button id="redo-btn" class="btn" type="button" disabled>↪ Redo</button>
+        </div>
+      </div>
+      <label>Search
+        <input id="job-search" type="search" placeholder="Role, company, country, status or date…">
+      </label>
+      <div class="row gap">
+        <label class="grow">Status filter
+          <select id="job-status-filter"></select>
+        </label>
+        <label class="grow">Sort
+          <select id="job-sort">
+            <option value="date-desc">Date · newest first</option>
+            <option value="date-asc">Date · oldest first</option>
+            <option value="company-asc">Company A–Z</option>
+            <option value="role-asc">Job role A–Z</option>
+            <option value="status-asc">Status</option>
+          </select>
+        </label>
+      </div>
+      <p id="jobs-count" class="muted"></p>
+      <p id="jobs-warning" class="warning" hidden></p>
+      <ul id="job-list" class="job-list"></ul>
+      <p id="jobs-empty" class="empty" hidden>No applications yet. Add your first one above — or import a CSV from the desktop app.</p>
+    </div>
+
+    <details class="card">
+      <summary><strong>Import / export &amp; backup</strong></summary>
+      <p class="hint">The CSV format is identical to the desktop app’s <code>job_tracker.csv</code> — export here and open it on the PC (or vice versa).</p>
+      <div class="btn-grid">
+        <button id="export-csv-btn" class="btn" type="button">⬇ Export CSV</button>
+        <button id="import-csv-btn" class="btn" type="button">⬆ Import CSV…</button>
+        <button id="backup-btn" class="btn" type="button">⬇ Backup (all data)</button>
+        <button id="restore-btn" class="btn" type="button">⬆ Restore backup…</button>
+      </div>
+      <input id="import-csv-input" type="file" accept=".csv,text/csv,text/plain" hidden>
+      <input id="restore-input" type="file" accept=".json,application/json" hidden>
+    </details>
+  </section>
+
+  <!-- ======================= COMPANIES ======================= -->
+  <section id="tab-companies" class="tab-page" hidden>
+    <div class="card">
+      <div class="row between">
+        <h2>Companies</h2>
+        <div class="row gap">
+          <button id="companies-expand" class="btn small" type="button">Expand all</button>
+          <button id="companies-collapse" class="btn small" type="button">Collapse all</button>
+        </div>
+      </div>
+      <p class="hint">Dutch tech, foodtech and fintech companies. Tap a company to search for its careers page.</p>
+      <label>Search companies
+        <input id="company-search" type="search" placeholder="Name, sector, IND entity or KVK…">
+      </label>
+      <p id="companies-status" class="muted">Loading companies…</p>
+      <p id="companies-error" class="error-text" hidden></p>
+      <div id="companies-list"></div>
+    </div>
+  </section>
+
+  <!-- ======================= COVER LETTER ======================= -->
+  <section id="tab-cover" class="tab-page" hidden>
+    <div class="card">
+      <h2>1 · Your details</h2>
+      <p class="hint">Printed into the letterhead of every letter. Saved automatically on this phone.</p>
+      <form id="details-form" autocomplete="off">
+        <label>Name *
+          <input id="detail-name" placeholder="Your full name">
+        </label>
+        <label>Email *
+          <input id="detail-email" type="email" placeholder="name@company.com">
+        </label>
+        <label>Phone *
+          <input id="detail-phone" type="tel" placeholder="+31 6 1234 5678">
+        </label>
+        <label>City, Country *
+          <input id="detail-location" placeholder="Enschede, Netherlands">
+        </label>
+        <p id="details-error" class="error-text" hidden></p>
+      </form>
+
+      <details id="intro-details">
+        <summary>Brief introduction (optional)</summary>
+        <p class="hint">Used first for the letter’s opening paragraph; anything left blank is inferred from your CV.</p>
+        <form id="intro-form" autocomplete="off"></form>
+        <p id="intro-error" class="error-text" hidden></p>
+      </details>
+    </div>
+
+    <div class="card">
+      <h2>2 · Your CV</h2>
+      <div id="cv-empty">
+        <p class="hint">Import the PDF of your CV. Its text is extracted on-device and used for letter generation.</p>
+        <button id="cv-import-btn" class="btn primary" type="button">⬆ Import CV PDF</button>
+      </div>
+      <div id="cv-present" hidden>
+        <p>📄 <strong id="cv-name"></strong></p>
+        <p id="cv-meta" class="muted"></p>
+        <div class="row gap">
+          <button id="cv-replace-btn" class="btn" type="button">Replace…</button>
+          <button id="cv-remove-btn" class="btn danger" type="button">Remove</button>
+        </div>
+      </div>
+      <details>
+        <summary>Or paste your CV as text</summary>
+        <label>CV text
+          <textarea id="cv-paste-text" rows="6" placeholder="Paste your CV text here…"></textarea>
+        </label>
+        <button id="cv-paste-save" class="btn" type="button">Use this text as my CV</button>
+      </details>
+      <input id="cv-file-input" type="file" accept="application/pdf,.pdf" hidden>
+      <p id="cv-status" class="muted"></p>
+    </div>
+
+    <div class="card">
+      <h2>3 · Job posting</h2>
+      <label>Posting URL
+        <input id="job-url" type="url" inputmode="url" placeholder="https://… (optional if you paste below)">
+      </label>
+      <label>Or paste the job description
+        <textarea id="job-paste" rows="7" placeholder="Paste the posting text copied from the website…"></textarea>
+      </label>
+      <div class="row gap">
+        <button id="job-paste-clipboard" class="btn" type="button">📋 Paste from clipboard</button>
+      </div>
+      <p class="hint">On phones, many job sites block direct fetching from a browser — pasting the posting text always works.</p>
+    </div>
+
+    <details class="card" id="ai-settings-card">
+      <summary><strong>4 · AI settings</strong> <span id="ai-settings-summary" class="muted"></span></summary>
+      <p class="hint">Your API key stays on this device (browser storage / app storage). It is sent only to the provider below.</p>
+      <form id="ai-form" autocomplete="off">
+      <label>Provider name (informational)
+        <input id="ai-provider" placeholder="groq">
+      </label>
+      <label>Base URL
+        <input id="ai-base-url" inputmode="url" placeholder="https://api.groq.com/openai/v1">
+      </label>
+      <label>Model (use <code>auto</code> to let the app pick)
+        <input id="ai-model" placeholder="auto">
+      </label>
+      <label>API key
+        <span class="row gap">
+          <input id="ai-api-key" type="password" autocomplete="off" class="grow" placeholder="Paste your API key">
+          <button id="ai-key-toggle" class="btn small" type="button">Show</button>
+        </span>
+      </label>
+      <div class="row gap">
+        <button id="ai-check-btn" class="btn" type="button">🔄 Check API key</button>
+      </div>
+      </form>
+      <p id="ai-status" class="muted"></p>
+    </details>
+
+    <div class="card">
+      <h2>Generate</h2>
+      <ul id="gen-checklist" class="checklist"></ul>
+      <button id="generate-btn" class="btn primary big" type="button" disabled>✉ Generate cover letter</button>
+      <p id="gen-progress" class="muted" role="status"></p>
+      <p id="gen-error" class="error-text" hidden></p>
+      <div id="gen-result" hidden>
+        <p class="warning">⚠ Proofread the letter before sending it — AI text can contain mistakes.</p>
+        <p id="gen-result-meta"></p>
+        <div class="row gap wrap">
+          <button id="gen-download-btn" class="btn primary" type="button">⬇ Download .docx</button>
+          <button id="gen-share-btn" class="btn" type="button" hidden>↗ Share…</button>
+        </div>
+        <details>
+          <summary>Preview letter text</summary>
+          <pre id="gen-preview"></pre>
+        </details>
+        <div id="gen-connections-block" hidden>
+          <h3>Strongest connections</h3>
+          <ul id="gen-connections"></ul>
+        </div>
+        <div id="gen-factuality-block" hidden>
+          <h3>Factuality check</h3>
+          <ul id="gen-factuality"></ul>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<nav class="tabbar" aria-label="Sections">
+  <button type="button" data-tab="jobs" class="tabbar-btn active">💼<span>Jobs</span></button>
+  <button type="button" data-tab="companies" class="tabbar-btn">🏢<span>Companies</span></button>
+  <button type="button" data-tab="cover" class="tabbar-btn">✉️<span>Cover letter</span></button>
+</nav>
+
+<dialog id="confirm-dialog">
+  <h3 id="confirm-title">Are you sure?</h3>
+  <p id="confirm-message"></p>
+  <div class="row gap end">
+    <button id="confirm-cancel" class="btn" type="button">Cancel</button>
+    <button id="confirm-ok" class="btn primary" type="button">OK</button>
+  </div>
+</dialog>
+
+<dialog id="import-dialog">
+  <h3>Import CSV</h3>
+  <p id="import-message"></p>
+  <div class="btn-grid">
+    <button id="import-add" class="btn primary" type="button">Add to existing</button>
+    <button id="import-replace" class="btn danger" type="button">Replace all</button>
+    <button id="import-cancel" class="btn" type="button">Cancel</button>
+  </div>
+  <p class="hint">“Add” skips exact duplicates (same role, company and date). “Replace” first downloads a backup of your current list.</p>
+</dialog>
+
+<div id="toast" class="toast" hidden></div>
+
+<script src="countries.js"></script>
+<script src="core.js"></script>
+<script src="docx.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

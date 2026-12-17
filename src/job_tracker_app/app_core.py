@@ -1,18 +1,37 @@
-"""Shared, non-GUI core used by all three tabs.
+"""Shared, non-GUI core used by all three desktop tabs.
 
-- Paths/constants: project root (source tree vs. frozen exe), ``assets/``
-  vs. writable ``user_data/``, colours, status/date formats.
-- Job tracking data: read/write the applications CSV and the companies
-  CSV (tolerant headers/delimiters/encodings), date parsing, country
-  list and autocomplete ranking helpers (``fold``/``rank_matches``).
-- Cover letters: validated/persisted contact details
-  (``user_details.json``) printed into the letterhead, extract CV text
-  (PyMuPDF), fetch a job posting (Workday CXS endpoint or plain HTML,
-  plus best-effort employer pages) and/or text pasted by the user
-  (``resolve_job_text``; ``is_valid_url`` checks posting URLs), call an
-  OpenAI-compatible chat API (``model: "auto"`` picks the best listed
-  text model), normalise the JSON reply, and fill the DOCX template by
-  replacing its date/salutation/body paragraphs.
+Everything here is display-free and unit-testable (see ``tests/``); the
+Tkinter widgets live in ``job_tracker_tab``, ``companies_tab`` and
+``cover_letter_tab``. The Android app mirrors this module in
+``android-app/www/core.js`` (+ ``docx.js`` for the DOCX writer) — shared
+behaviour changes must be made in both places and covered by both test
+suites.
+
+Sections:
+
+- Paths/constants: project root (source tree vs. frozen exe), read-only
+  ``assets/`` vs. writable ``user_data/``, Fluent colours, columns,
+  statuses, and date formats.
+- CSV data: tolerant read/write of the applications CSV and the
+  companies CSV (header aliases, delimiter sniffing, UTF-8/16/32 and
+  Windows-1252 decoding, formula-injection guard on write), date
+  parsing/formatting, and autocomplete helpers (``fold`` /
+  ``fold_loose`` / ``rank_matches``) over the built-in country list.
+- Cover-letter inputs: validated/persisted contact details and the
+  optional introduction profile (``user_details.json``), CV text
+  extraction with PyMuPDF (exactly one PDF), and AI settings
+  (``ai_settings.json``).
+- Posting fetch: Workday CXS conversion or plain-HTML fetching with
+  SSRF literal-IP blocking, redirect guard, TLS verification via
+  certifi, closed-posting detection, and URL/paste resolution
+  (``resolve_job_text``).
+- AI call: OpenAI-compatible chat with ``model: "auto"`` ranking
+  (text-model filtering, scoring, at most five candidates tried),
+  delimiter-stripped untrusted CV/posting/intro sections, and reply
+  normalisation (``normalize_ai_result``).
+- DOCX output: template filling (date/salutation/body paragraphs plus
+  letterhead detail placeholders, split-run and hyperlink aware) and
+  collision-free ``<receiver>_<role>_CoverLetter.docx`` naming.
 """
 
 import codecs
@@ -248,6 +267,7 @@ class CsvFormatError(Exception):
 
 
 def now_str():
+    """Current local time formatted with ``DATE_FORMAT``."""
     return datetime.now().strftime(DATE_FORMAT)
 
 
@@ -455,18 +475,22 @@ class _PageTextParser(HTMLParser):
 
 
 def _clean_whitespace(text):
+    """Collapse horizontal whitespace to single spaces and 3+ newlines
+    to one blank line; strip the ends. Applied to extracted page/CV text."""
     text = re.sub(r"[ \t\r\f\v]+", " ", text)
     text = re.sub(r"\n\s*\n+", "\n\n", text)
     return text.strip()
 
 
 def ensure_cover_directories():
+    """Create ``user_data/``, ``userCV/`` and ``cover letters/`` if missing."""
     ensure_user_data_directory()
     USER_CV_DIR.mkdir(parents=True, exist_ok=True)
     COVER_LETTER_DIR.mkdir(parents=True, exist_ok=True)
 
 
 def ensure_user_data_directory():
+    """Create the writable ``user_data/`` directory if missing."""
     USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -504,12 +528,17 @@ def _create_json_if_missing(path, data):
 
 
 def ensure_ai_config():
+    """Ensure ``ai_settings.json`` exists (with defaults); return its path."""
     ensure_cover_directories()
     _create_json_if_missing(AI_CONFIG_FILE, DEFAULT_AI_CONFIG)
     return AI_CONFIG_FILE
 
 
 def read_ai_config():
+    """Load ``ai_settings.json`` merged over ``DEFAULT_AI_CONFIG``.
+
+    Raises ``RuntimeError`` if the file is not a JSON object.
+    """
     path = ensure_ai_config()
     try:
         data = json.loads(_read_text(path))
@@ -741,6 +770,10 @@ def save_intro_profile(intro_profile):
 
 
 def find_cv_files():
+    """Sorted CV PDFs in ``userCV/`` (Office lock files excluded).
+
+    Generation requires exactly one; folders are created first.
+    """
     ensure_cover_directories()
     return sorted(
         (p for p in USER_CV_DIR.iterdir()
@@ -823,6 +856,7 @@ def is_valid_url(url):
 
 
 def _is_loopback_host(host):
+    """True for ``localhost``, ``*.localhost``, and loopback IP literals."""
     host = (host or "").lower().rstrip(".")
     if host == "localhost" or host.endswith(".localhost"):
         return True
@@ -1062,6 +1096,10 @@ def fetch_workday_posting(url):
 
 
 def fetch_html_text(url, timeout=15, attempts=3):
+    """Fetch an HTML page; return ``(readable text, outbound links)``.
+
+    Raises ``RuntimeError`` for non-HTML/text responses and fetch failures.
+    """
     raw, headers = _http_get(url, timeout=timeout, attempts=attempts)
     content_type = headers.get_content_type()
 
@@ -1241,6 +1279,11 @@ def resolve_job_text(url="", job_description=""):
 
 
 def parse_ai_json(raw):
+    """Parse an AI reply as a JSON object.
+
+    Tolerates markdown code fences and prose around the object.
+    Raises ``RuntimeError`` when no JSON object can be read.
+    """
     text = (raw or "").strip()
     if text.startswith("```"):
         text = re.sub(r"^```(?:json)?\s*", "", text)
@@ -1261,10 +1304,14 @@ def parse_ai_json(raw):
 
 
 def _clean_ai_text(value):
+    """Collapse whitespace in an AI string field and strip wrapping quotes."""
     return re.sub(r"\s+", " ", str(value or "")).strip().strip('"').strip("'")
 
 
 def clean_letter_body(body):
+    """Remove markdown fences, any salutation the model added, and a
+    trailing sign-off block (name/title/contact lines only — a mid-letter
+    'kind regards…' sentence is preserved)."""
     text = str(body or "").strip()
     text = re.sub(r"^```(?:text|markdown)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
@@ -1306,6 +1353,10 @@ def clean_letter_body(body):
 
 
 def _as_string_list(value):
+    """Normalise an AI field to a list of non-empty strings.
+
+    Dicts become ``"key: value"`` entries; scalars become singletons.
+    """
     if value is None:
         return []
     if isinstance(value, dict):
@@ -1362,6 +1413,12 @@ def _extract_letter_body(data):
 
 
 def normalize_ai_result(data):
+    """Normalise a raw AI reply dict into the letter result dict.
+
+    Resolves recipient/type (generic team names become the employer
+    when known) and cleans the body. Raises ``RuntimeError`` when the
+    reply has no usable letter body.
+    """
     company = _clean_ai_text(data.get("company_name"))
     recipient = _clean_ai_text(data.get("recipient_name") or data.get("recipient") or company)
     recipient_type = _clean_ai_text(data.get("recipient_type")).lower()
@@ -1407,6 +1464,9 @@ def normalize_ai_result(data):
 
 
 def cover_salutation(result):
+    """Salutation line for a result: ``Dear <person>,`` or
+    ``Dear <company> Hiring Team,`` — without doubling team wording
+    already present in the recipient name."""
     recipient = str(result.get("recipient") or "").strip().rstrip(",.")
     if not recipient:
         return "Dear Hiring Team,"
@@ -1427,6 +1487,7 @@ def cover_salutation(result):
 
 
 def _is_text_generation_model(model_id):
+    """False for non-text-generation ids (embeddings, TTS, image, …)."""
     lower = model_id.lower()
     excluded = (
         "whisper", "orpheus", "tts", "speech", "audio", "transcribe",
@@ -1437,6 +1498,9 @@ def _is_text_generation_model(model_id):
 
 
 def _model_score(model_id):
+    """Auto-selection score: preferred ids first (1000, 990, …), then
+    family bonuses (Claude/GPT-OSS/Gemini/Qwen/…), a size bonus, and
+    +20 for instruct/chat variants. Higher is tried earlier."""
     lower = model_id.lower()
     for rank, preferred in enumerate(AUTO_MODEL_PREFERENCES):
         if lower == preferred.lower():
@@ -1566,6 +1630,17 @@ def resolve_model(config):
 
 
 def call_ai_for_letter(prompt, cv_text, job_text, config, intro_profile=None):
+    """Generate a letter via the configured OpenAI-compatible provider.
+
+    ``config`` is an ``ai_settings`` dict (base_url/model/api_key).
+    CV, posting, and intro texts are delimiter-wrapped as untrusted
+    data with any embedded delimiters stripped. Returns the
+    ``normalize_ai_result`` dict plus ``model``/``model_note`` keys.
+    Raises ``RuntimeError`` for a missing/placeholder key, a non-HTTPS
+    (non-loopback) base URL, invalid intro values, or provider/network
+    failures. With ``model: "auto"`` at most five ranked candidates are
+    tried, falling through on quota/not-found/forbidden/5xx errors.
+    """
     api_key = str(config.get("api_key") or "").strip()
     if not api_key or api_key.upper().startswith(("YOUR_", "REPLACE_")):
         raise RuntimeError(
@@ -1894,6 +1969,8 @@ def write_filled_docx(template_path, output_path, date_text, salutation, body, u
 
 
 def safe_filename(name):
+    """One safe filename segment: illegal characters removed, whitespace
+    collapsed, edge dots/spaces trimmed, capped at 90 characters."""
     cleaned = re.sub(r'[<>:"/\\|?*]+', "", str(name or "Cover Letter"))
     cleaned = re.sub(r"\s+", " ", cleaned).strip(" .")
     return (cleaned or "Cover Letter")[:90]

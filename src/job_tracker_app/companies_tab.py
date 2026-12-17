@@ -36,6 +36,13 @@ from .app_core import (
 from .dialogs import show_error
 
 class CompaniesTab(ttk.Frame):
+    """Sector accordions of company cards over a scrollable canvas.
+
+    Cards are built lazily on first expansion; open-sector state is
+    session-only. ``refresh`` re-reads the CSV only when its
+    (mtime, size) signature changed, unless forced.
+    """
+
     CARD_MIN_WIDTH = 260
 
     def __init__(self, parent):
@@ -174,6 +181,7 @@ class CompaniesTab(ttk.Frame):
         return ASSETS_DIR / COMPANIES_CSV_NAME
 
     def refresh(self, force=False):
+        """Re-read and re-render the companies CSV if it changed (or always, if forced)."""
         path = self._companies_csv_path()
         self.path_var.set(f"Source: {path}")
         try:
@@ -428,12 +436,14 @@ class CompaniesTab(ttk.Frame):
         self._set_sector_state(sector, is_open)
 
     def expand_all(self):
+        """Open every sector (building its cards) and reflow the layout."""
         for sector in self._sector_open:
             self._set_sector_state(sector, True)
         self.content.update_idletasks()
         self._on_content_configure()
 
     def collapse_all(self):
+        """Close every sector and reflow the layout."""
         for sector in self._sector_open:
             self._set_sector_state(sector, False)
         self.content.update_idletasks()

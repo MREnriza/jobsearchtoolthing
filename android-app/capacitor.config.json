@@ -1,0 +1,9 @@
+{
+  "appId": "app.jobtracker.android",
+  "appName": "Job Tracker",
+  "webDir": "www",
+  "backgroundColor": "#F5F5F5",
+  "android": {
+    "allowMixedContent": false
+  }
+}

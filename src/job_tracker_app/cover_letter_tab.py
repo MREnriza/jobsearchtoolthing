@@ -65,8 +65,14 @@ from .app_core import (
 from .dialogs import show_error
 
 class CoverLetterTab(ttk.Frame):
-    """Generate a cover-letter DOCX from your details/CV and a job posting
-    given as a URL and/or pasted description text.
+    """Cover Letter Creation tab: details + intro, CV, posting, AI, output.
+
+    Card 1 (Your Details) auto-saves validated contact/intro fields;
+    the CV folder is re-checked every 2 s. Generation runs on a daemon
+    thread and reports through a queue polled with ``after`` — worker
+    code must never touch widgets directly. The Generate button is
+    gated by ``_update_generate_state`` (details, intro, exactly one
+    CV, real API key, valid job input).
     """
 
     CV_WATCH_INTERVAL_MS = 2000
@@ -581,6 +587,7 @@ class CoverLetterTab(ttk.Frame):
         return "break"
 
     def refresh(self):
+        """Re-sync details/intro validation, AI-config, and CV state, then re-gate Generate."""
         self._sync_details_ui()
         self._sync_intro_ui()
         # Check the AI config before the CV state recomputes the default
