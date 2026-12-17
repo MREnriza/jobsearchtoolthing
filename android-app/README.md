@@ -247,7 +247,7 @@ regenerates it from `www/`.
 npm test
 ```
 
-Node's built-in runner executes 54 tests in four files:
+Node's built-in runner executes 63 tests in four files:
 `tests/core.test.mjs` (the ported core: CSV, dates, countries,
 validation, AI normalisation/ranking, mocked AI call),
 `tests/docx.test.mjs` (fills the real template, round-trips through

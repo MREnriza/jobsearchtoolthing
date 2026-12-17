@@ -161,10 +161,62 @@
     return { value: local, conflict: { type: "conflict", base: base, local: local, remote: remote } };
   }
 
+  function mergeDictFields(base, local, remote, kind, secretFields) {
+    // Three-way merge of a flat dict, one key at a time. secretFields
+    // (e.g. api_key) never lose a non-empty value to an empty side
+    // unless that side explicitly cleared a key present in the base.
+    base = base && typeof base === "object" ? base : {};
+    local = local && typeof local === "object" ? local : {};
+    remote = remote && typeof remote === "object" ? remote : {};
+    const secrets = new Set(secretFields || []);
+    const keys = [];
+    for (const source of [base, local, remote]) {
+      for (const key of Object.keys(source)) if (!keys.includes(key)) keys.push(key);
+    }
+    const merged = {};
+    const conflicts = [];
+    for (const key of keys) {
+      const baseValue = key in base ? base[key] : "";
+      // A key missing on one side is "unchanged" there, not deleted:
+      // person/AI settings have a fixed schema and a partial remote
+      // file must not wipe the other fields.
+      const localValue = key in local ? local[key] : baseValue;
+      const remoteValue = key in remote ? remote[key] : baseValue;
+      const result = mergeValue(baseValue, localValue, remoteValue);
+      let value = result.value;
+      let conflict = result.conflict;
+      if (secrets.has(key) && typeof value === "string" && !value) {
+        // A saved secret is never deleted by an empty side: the other
+        // side may simply not have it. Clear it on both devices (or in
+        // both files) to remove it.
+        const kept = localValue || remoteValue;
+        if (kept) {
+          value = kept;
+          if (!conflict) {
+            conflict = { type: "conflict", base: baseValue, local: localValue, remote: remoteValue };
+          }
+        }
+      }
+      if (conflict) {
+        conflicts.push(Object.assign({}, conflict, { type: kind + "_field_conflict", field: key }));
+      }
+      merged[key] = value;
+    }
+    return { value: merged, conflicts };
+  }
+
+  function statesEqual(a, b) {
+    if (a == null || b == null) return a === b;
+    return equalValue(a.jobs || [], b.jobs || [])
+      && equalValue(a.person || {}, b.person || {})
+      && equalValue(a.ai || {}, b.ai || {})
+      && equalValue(a.cv || null, b.cv || null);
+  }
+
   function mergeStates(base, local, remote) {
     const jobsResult = mergeJobs(base.jobs || [], local.jobs || [], remote.jobs || []);
-    const personResult = mergeValue(base.person || {}, local.person || {}, remote.person || {});
-    const aiResult = mergeValue(base.ai || {}, local.ai || {}, remote.ai || {});
+    const personResult = mergeDictFields(base.person || {}, local.person || {}, remote.person || {}, "person");
+    const aiResult = mergeDictFields(base.ai || {}, local.ai || {}, remote.ai || {}, "ai", ["api_key"]);
     const cvResult = mergeValue(base.cv || null, local.cv || null, remote.cv || null);
     const state = {
       jobs: jobsResult.rows,
@@ -174,8 +226,8 @@
     };
     const report = {
       job_conflicts: jobsResult.conflicts,
-      person_conflict: !!personResult.conflict,
-      ai_conflict: !!aiResult.conflict,
+      person_conflict: personResult.conflicts.length > 0,
+      ai_conflict: aiResult.conflicts.length > 0,
       cv_conflict: !!cvResult.conflict,
     };
     return { state, report };
@@ -274,7 +326,7 @@
   const api = {
     JOB_FIELDS, SYNC_STORE_FILES, BASE_VERSION,
     normalizeRow, rowIdentity, rowKey, indexRows,
-    mergeJobs, mergeValue, mergeStates,
+    mergeJobs, mergeValue, mergeDictFields, mergeStates, statesEqual,
     emptyState,
     stateToStoreFiles, storeFilesToState,
     saveBase, loadBase,

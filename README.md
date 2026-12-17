@@ -283,23 +283,30 @@ files):
 
 On the desktop, set the repo and token in the **Sync** dialog (top
 nav) or let the app create `user_data/sync_settings.json`
-(default repo `MREnriza/jobtrackerprivate`). The Android version
-shows a **Sync** button in the Jobs tab; on first use it prompts
-for the repository and token (they are then stored in
+(default repo `MREnriza/jobtrackerprivate`). The saved token is
+prefilled (masked); leaving the field empty keeps it. The Android
+version shows a **Sync** button in the Jobs tab; on first use it
+prompts for the repository and token (they are then stored in
 `localStorage` under `jt.sync.config`).
 
-Sync behaviour: on startup (and via **Sync now**) each app pulls
-the remote files, merges them with its local data using a 3-way
-merge (the base is the last synced state, kept in
+Sync behaviour: at startup, when the app regains focus, every
+minute while it is open, and via **Sync now**, each app pulls the
+remote files, merges them with its local data using a 3-way merge
+(the base is the last synced state, kept in
 `user_data/.sync_base.json` on desktop / `jt.sync.base` in the
 browser storage), pushes the merged result back, and applies it to
-the local data. Job rows are matched by role/company/date; edits
-on one side win when the other side is unchanged, conflicts (both
-sides changed the same field, or a delete vs a change) are recorded
-and resolved in favour of the local side. For details, AI settings
-and the CV the same one-side-wins rule applies; conflicts also go
-to the local side. Conflicts are listed in the sync report shown
-by the Sync dialog.
+the local data. Only files whose bytes actually changed are
+uploaded, so a sync with nothing new makes no commits.
+
+Job rows are matched by role/company/date; edits on one side win
+when the other side is unchanged, conflicts (both sides changed the
+same field, or a delete vs a change) are recorded and resolved in
+favour of the local side. Your details and the AI settings are
+merged field by field (two devices editing different fields keep
+both edits), and a saved API key is never removed by an empty side
+(clear it on both devices to delete it). The CV is merged as one
+value with the same local-wins rule. Conflicts are listed in the
+sync report shown by the Sync dialog.
 
 Notes:
 
@@ -451,8 +458,8 @@ underlying rules stay identical.
 ### Tests
 
 ```powershell
-py -m unittest discover -s tests -v   # desktop: 134 tests, non-GUI core, no network/display
-cd android-app; npm test              # Android: 54 tests (core, DOCX, security, sync)
+py -m unittest discover -s tests -v   # desktop: 148 tests, non-GUI core, no network/display
+cd android-app; npm test              # Android: 63 tests (core, DOCX, security, sync)
 ```
 
 The desktop suite covers dates, CSV read/write (delimiters, encodings,
@@ -546,16 +553,16 @@ Full instructions: [`android-app/README.md`](android-app/README.md#build-the-apk
 
 ### Versioning
 
-The app version is **1.3.0** (the latest release is tagged `v1.3.0`).
+The app version is **1.3.1** (the latest release is tagged `v1.3.1`).
 It is deliberately repeated in four places and must be kept in sync
 when cutting a release:
 
 | Place | Value |
 |---|---|
-| `src/job_tracker_app/__init__.py` | `__version__ = "1.3.0"` |
-| `version_info.txt` | exe File/Product version (`1.3.0`) |
-| `android-app/package.json` | `"version": "1.3.0"` |
-| `android-app/android/app/build.gradle` | `versionName "1.3.0"`, `versionCode 10300` |
+| `src/job_tracker_app/__init__.py` | `__version__ = "1.3.1"` |
+| `version_info.txt` | exe File/Product version (`1.3.1`) |
+| `android-app/package.json` | `"version": "1.3.1"` |
+| `android-app/android/app/build.gradle` | `versionName "1.3.1"`, `versionCode 10301` |
 
 The APK's integer `versionCode` encodes the version as
 `major*10000 + minor*100 + patch`, so it always increases between

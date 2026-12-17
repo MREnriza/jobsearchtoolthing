@@ -10,6 +10,7 @@ creates the window, sets DPI awareness/icon, makes sure ``user_data/``
 exists, and turns an unreadable applications CSV into a startup error
 dialog instead of a traceback.
 """
+import queue
 import sys
 import threading
 import tkinter as tk
@@ -73,21 +74,79 @@ class JobTrackerApp(ttk.Frame):
         # show initial tab after layout so size is known
         self.root.after(0, lambda: self.show_tab("jobs"))
 
-        # Pull the remote data (if configured) in the background.
+        # Pull the remote data (if configured) in the background, then
+        # keep it fresh: on regaining focus and every minute while open.
+        self._sync_thread_lock = threading.Lock()
+        self._sync_results = queue.Queue()
+        self._focus_sync_job = None
+        self._auto_sync_interval_ms = 60_000
+        self.root.bind("<FocusIn>", self._on_focus_in, add="+")
+        self.root.after(500, self._poll_sync_results)
+        self._schedule_periodic_sync()
         self.start_background_sync()
 
+    # -- sync ------------------------------------------------------------
     def start_background_sync(self):
-        """Run one sync in a daemon thread; refresh tabs afterwards."""
+        """Run one sync in a daemon thread; the UI refreshes when it lands.
+
+        Single-flight: a second call while a sync is already running is
+        ignored (the next focus/timer tick retries).
+        """
+        if not self._sync_thread_lock.acquire(blocking=False):
+            return
+
         def work():
+            report = None
             try:
-                sync.sync_once()
+                report = sync.sync_once()
             except Exception:
-                return  # offline or not configured: keep local data
-            self.root.after(0, self._refresh_after_sync)
+                pass  # offline or not configured: keep local data
+            finally:
+                self._sync_thread_lock.release()
+            if report is not None:
+                # Tk calls must stay on the main thread: hand the result
+                # to the poller instead of touching widgets from here.
+                self._sync_results.put(report)
 
         threading.Thread(target=work, daemon=True).start()
 
-    def _refresh_after_sync(self):
+    def _poll_sync_results(self):
+        applied = False
+        try:
+            while True:
+                report = self._sync_results.get_nowait()
+                if report.get("applied"):
+                    applied = True
+        except queue.Empty:
+            pass
+        if applied:
+            self._refresh_after_sync()
+        self.root.after(500, self._poll_sync_results)
+
+    def _on_focus_in(self, event=None):
+        # Focus moves between widgets fire this constantly; debounce so
+        # one sync runs shortly after the window really regains focus.
+        if self._focus_sync_job is not None:
+            try:
+                self.root.after_cancel(self._focus_sync_job)
+            except ValueError:
+                pass
+        self._focus_sync_job = self.root.after(1500, self._focus_sync_tick)
+
+    def _focus_sync_tick(self):
+        self._focus_sync_job = None
+        if self.root.grab_current() is None:  # no modal dialog open
+            self.start_background_sync()
+
+    def _schedule_periodic_sync(self):
+        self.root.after(self._auto_sync_interval_ms, self._periodic_sync_tick)
+
+    def _periodic_sync_tick(self):
+        if self.root.grab_current() is None:
+            self.start_background_sync()
+        self._schedule_periodic_sync()
+
+    def _refresh_after_sync(self, report=None):
         try:
             if hasattr(self.job_tab, "reload"):
                 self.job_tab.reload()

@@ -160,6 +160,8 @@
       if (Object.prototype.hasOwnProperty.call(files, name)) {
         const data = files[name];
         if (existing) {
+          // Skip identical files so a no-change sync makes no commits.
+          if (sameBytes(existing.data, data)) continue;
           await client.putFile(name, data, existing.sha, "Sync " + name);
         } else {
           await client.putFile(name, data, undefined, "Sync " + name);
@@ -168,6 +170,13 @@
         await client.deleteFile(name);
       }
     }
+  }
+
+  function sameBytes(a, b) {
+    if (a === b) return true;
+    if (!a || !b || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+    return true;
   }
 
   // First-run configuration prompt (repo + token).
@@ -188,7 +197,15 @@
     return config;
   }
 
-  async function runSync() {
+  let running = null;
+  function runSync() {
+    // Single-flight: an auto-sync and a button press share one run.
+    if (running) return running;
+    running = doRunSync().finally(() => { running = null; });
+    return running;
+  }
+
+  async function doRunSync() {
     const config = ensureConfig();
     if (!config) throw new Error("Sync cancelled.");
     if (!config.token) {
@@ -207,15 +224,39 @@
     const { state: merged, report } = JT_SYNC.mergeStates(base, local, remote);
     const files = JT_SYNC.stateToStoreFiles(merged);
     await pushFiles(client, files);
-    applyStateToLocal(merged);
-    JT_SYNC.saveBase(merged);
-    global.dispatchEvent(new CustomEvent("jt:sync-applied"));
+    const applied = !JT_SYNC.statesEqual(merged, local);
+    if (applied) {
+      applyStateToLocal(merged);
+      global.dispatchEvent(new CustomEvent("jt:sync-applied"));
+    }
+    if (!JT_SYNC.statesEqual(base, merged)) JT_SYNC.saveBase(merged);
+    report.applied = applied;
     return report;
   }
+
+  // Auto-sync: on return to the app and every minute while visible.
+  // Never prompts for credentials, stays silent on failure, and skips
+  // while a dialog is open so unsaved form input is not reloaded away.
+  function autoSync() {
+    if (typeof document !== "undefined" &&
+        (document.hidden || document.querySelector("dialog[open]"))) {
+      return Promise.resolve(null);
+    }
+    if (!loadConfig().token) return Promise.resolve(null);
+    return runSync().catch(() => null);
+  }
+
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) autoSync();
+    });
+    setInterval(autoSync, 60000);
+  }
+  global.autoSync = autoSync;
 
   // Exposed for the "Sync" button.
   global.runSync = runSync;
 
-  const api = { loadConfig, saveConfig, readLocalState, applyStateToLocal, runSync };
+  const api = { loadConfig, saveConfig, readLocalState, applyStateToLocal, runSync, autoSync };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
 })(typeof window !== "undefined" ? window : globalThis);

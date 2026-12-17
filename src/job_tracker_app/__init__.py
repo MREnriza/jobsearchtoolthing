@@ -15,4 +15,4 @@ for usage, data locations, and how the platforms stay in sync.
 
 # Single app version, kept in sync with version_info.txt (exe metadata),
 # android-app/package.json and android-app/android/app/build.gradle.
-__version__ = "1.3.0"
+__version__ = "1.3.1"

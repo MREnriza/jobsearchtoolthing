@@ -18,6 +18,7 @@ The base snapshot is kept in ``user_data/.sync_base.json`` (see
 import json
 import os
 import tempfile
+import threading
 
 from . import app_core
 from .app_core import (
@@ -41,6 +42,7 @@ from .sync_core import (
     merge_states,
     save_base,
     state_to_store_files,
+    states_equal,
     store_files_to_state,
 )
 
@@ -87,6 +89,20 @@ def save_sync_config(config):
         except OSError:
             pass
         raise
+
+
+def effective_sync_config(repo, token, saved=None):
+    """Config to save from the dialog fields.
+
+    A blank token field means "keep the saved token" - the field can be
+    empty because the user only changed the repo, and overwriting the
+    stored token with "" would silently disable sync.
+    """
+    saved = saved if isinstance(saved, dict) else {}
+    return {
+        "repo": (repo or "").strip() or saved.get("repo") or DEFAULT_SYNC_CONFIG["repo"],
+        "token": (token or "").strip() or saved.get("token", ""),
+    }
 
 
 # --------------------------------------------------------------------------
@@ -175,12 +191,18 @@ def fetch_remote_files(client):
 
 
 def push_files(client, files):
-    """Create/update/delete the managed store files to match ``files``."""
+    """Create/update/delete the managed store files to match ``files``.
+
+    Files whose remote bytes already match are left untouched, so a
+    sync with no changes makes no commits.
+    """
     for name in SYNC_STORE_FILES:
         result = client.get_file(name)
         if name in files:
             data = files[name]
             if result is not None:
+                if result[1] == data:
+                    continue
                 client.put_file(name, data, sha=result[0], message=f"Sync {name}")
             else:
                 client.put_file(name, data, message=f"Sync {name}")
@@ -192,8 +214,23 @@ def push_files(client, files):
 # The one-shot sync
 # --------------------------------------------------------------------------
 
+# Serialises syncs in this process: the startup/auto sync thread and the
+# Sync dialog can both call sync_once(); concurrent runs would race on the
+# base snapshot.
+_SYNC_LOCK = threading.Lock()
+
+
 def sync_once():
-    """Pull, merge, push, and apply. Returns the merge report."""
+    """Pull, merge, push, and apply. Returns the merge report.
+
+    The report has an extra ``applied`` flag telling whether the local
+    data was rewritten (so callers only refresh their UI when needed).
+    """
+    with _SYNC_LOCK:
+        return _sync_once()
+
+
+def _sync_once():
     config = load_sync_config()
     if not config.get("token"):
         raise RuntimeError(
@@ -216,13 +253,17 @@ def sync_once():
     merged, report = merge_states(base, local, remote)
     files = state_to_store_files(merged)
 
-    # Push the merged store files (creates/updates/deletes as needed).
+    # Push the merged store files (only files whose bytes changed).
     push_files(client, files)
 
-    # Apply the merged state to the local app data files.
-    apply_state_to_local(merged)
+    # Apply the merged state only when it differs from what is on disk.
+    applied = not states_equal(merged, local)
+    if applied:
+        apply_state_to_local(merged)
 
     # The merged state becomes the new base snapshot.
-    save_base(BASE_FILE, merged)
+    if not states_equal(base, merged):
+        save_base(BASE_FILE, merged)
 
+    report["applied"] = applied
     return report

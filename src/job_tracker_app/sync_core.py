@@ -17,10 +17,15 @@ The Android app ports this module to ``android-app/www/sync_core.js``
   A row deleted on one side while the other side kept it unchanged is
   deleted; a delete conflicting with a modification on the other side
   is recorded and the modified row is kept.
-- The person blob, AI settings, and CV are merged with a simple
-  three-way "one side changed" rule: if only one side differs from the
-  base, that side's value wins; if both sides changed and differ, local
-  wins and the conflict is recorded.
+- The person blob and AI settings are merged key by key (a dict is
+  not one value: two devices editing different fields must not lose
+  each other's edits). Each key uses the same three-way "one side
+  changed" rule. The AI ``api_key`` additionally never loses a
+  non-empty value to an empty side unless that side explicitly
+  cleared a key that existed in the base.
+- The CV (PDF bytes) is merged with the simple three-way rule: if
+  only one side differs from the base, that side wins; if both sides
+  changed and differ, local wins and the conflict is recorded.
 
 Everything in this module is pure (no I/O) except the base snapshot
 load/save, which use ordinary JSON files.
@@ -206,20 +211,64 @@ def merge_value(base, local, remote):
     }
 
 
+def merge_dict_fields(base, local, remote, kind, secret_fields=()):
+    """Three-way merge of a flat dict, one key at a time.
+
+    Returns ``(merged_dict, conflicts)``. ``kind`` names the source
+    (``"person"``/``"ai"``) in the conflict report. ``secret_fields``
+    (e.g. ``api_key``) never lose a non-empty value to an empty side
+    unless that side explicitly cleared a key present in the base.
+    """
+    base = base if isinstance(base, dict) else {}
+    local = local if isinstance(local, dict) else {}
+    remote = remote if isinstance(remote, dict) else {}
+    keys = list(dict.fromkeys([*base, *local, *remote]))
+    merged = {}
+    conflicts = []
+    for key in keys:
+        base_value = base.get(key, "")
+        # A key missing on one side is "unchanged" there, not deleted:
+        # person/AI settings have a fixed schema and a partial remote
+        # file must not wipe the other fields.
+        local_value = local[key] if key in local else base_value
+        remote_value = remote[key] if key in remote else base_value
+        value, conflict = merge_value(base_value, local_value, remote_value)
+        if key in secret_fields and isinstance(value, str) and not value:
+            # A saved secret is never deleted by an empty side: the other
+            # side may simply not have it. Clear it on both devices (or in
+            # both files) to remove it.
+            kept = local_value or remote_value
+            if kept:
+                value = kept
+                if conflict is None:
+                    conflict = {
+                        "type": "conflict",
+                        "base": base_value,
+                        "local": local_value,
+                        "remote": remote_value,
+                    }
+        if conflict is not None:
+            conflicts.append({**conflict, "type": f"{kind}_field_conflict", "field": key})
+        merged[key] = value
+    return merged, conflicts
+
+
 def merge_states(base, local, remote):
     """Merge two local/remote states against a common base state.
 
     Returns ``(merged_state, report)``.
     """
     jobs, job_conflicts = merge_jobs(base["jobs"], local["jobs"], remote["jobs"])
-    person, person_conflict = merge_value(base["person"], local["person"], remote["person"])
-    ai, ai_conflict = merge_value(base["ai"], local["ai"], remote["ai"])
+    person, person_conflicts = merge_dict_fields(
+        base["person"], local["person"], remote["person"], "person")
+    ai, ai_conflicts = merge_dict_fields(
+        base["ai"], local["ai"], remote["ai"], "ai", secret_fields=("api_key",))
     cv, cv_conflict = merge_value(base["cv"], local["cv"], remote["cv"])
     state = {"jobs": jobs, "person": person, "ai": ai, "cv": cv}
     report = {
         "job_conflicts": job_conflicts,
-        "person_conflict": bool(person_conflict),
-        "ai_conflict": bool(ai_conflict),
+        "person_conflict": bool(person_conflicts),
+        "ai_conflict": bool(ai_conflicts),
         "cv_conflict": bool(cv_conflict),
     }
     return state, report
@@ -265,6 +314,13 @@ def store_files_to_state(files):
 # --------------------------------------------------------------------------
 # Base snapshot (last synced state, kept on the device)
 # --------------------------------------------------------------------------
+
+def states_equal(a, b):
+    """True when two sync states carry the same data."""
+    if a is None or b is None:
+        return a is b
+    return (a.get("jobs") == b.get("jobs") and a.get("person") == b.get("person")
+            and a.get("ai") == b.get("ai") and a.get("cv") == b.get("cv"))
 
 def save_base(path, state):
     """Write the base snapshot (JSON; the CV is base64)."""

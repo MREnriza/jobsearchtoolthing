@@ -27,6 +27,7 @@ class SyncDialog(tk.Toplevel):
         self.resizable(False, False)
         self.on_synced = on_synced
         self.result = None  # dict when the user presses Sync now
+        self._saved_config = sync.load_sync_config()
 
         body = ttk.Frame(self, padding=(20, 16))
         body.pack(fill="both", expand=True)
@@ -40,15 +41,21 @@ class SyncDialog(tk.Toplevel):
             background=SURFACE, foreground=MUTED, font=(FONT_FAMILY, 8),
         ).pack(anchor="w", pady=(2, 8))
 
-        self.repo_var = tk.StringVar(value=sync.load_sync_config().get("repo", "MREnriza/jobtrackerprivate"))
+        self.repo_var = tk.StringVar(value=self._saved_config.get("repo", "MREnriza/jobtrackerprivate"))
         ttk.Label(body, text="Repository").pack(anchor="w")
         repo_entry = ttk.Entry(body, textvariable=self.repo_var, width=46)
         repo_entry.pack(anchor="w", pady=(2, 0))
 
         ttk.Label(body, text="Personal access token").pack(anchor="w", pady=(10, 2))
-        self.token_var = tk.StringVar()
+        # Prefilled (masked) so saving never wipes a stored token; a blank
+        # field keeps the saved one.
+        self.token_var = tk.StringVar(value=self._saved_config.get("token", ""))
         token_entry = ttk.Entry(body, textvariable=self.token_var, width=46, show="*")
         token_entry.pack(anchor="w", pady=(2, 0))
+        ttk.Label(
+            body, text="Leave empty to keep the saved token.",
+            background=SURFACE, foreground=MUTED, font=(FONT_FAMILY, 8),
+        ).pack(anchor="w", pady=(2, 0))
 
         self.status = tk.Label(body, text="", bg=SURFACE, fg=MUTED, font=(FONT_FAMILY, 8), anchor="w")
         self.status.pack(anchor="w", pady=(8, 0))
@@ -75,11 +82,13 @@ class SyncDialog(tk.Toplevel):
             pass
 
     def _config(self):
-        return {"repo": self.repo_var.get().strip(), "token": self.token_var.get().strip()}
+        return sync.effective_sync_config(
+            self.repo_var.get(), self.token_var.get(), self._saved_config)
 
     def _save(self):
         config = self._config()
         sync.save_sync_config(config)
+        self._saved_config = config
         self._set_status("Settings saved.", MUTED)
 
     def _test(self):
@@ -95,6 +104,7 @@ class SyncDialog(tk.Toplevel):
     def _sync(self):
         config = self._config()
         sync.save_sync_config(config)
+        self._saved_config = config
         try:
             report = sync.sync_once()
         except Exception as exc:

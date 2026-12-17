@@ -172,6 +172,53 @@ class MergeValueTests(unittest.TestCase):
         self.assertIsNone(conflict)
 
 
+class MergeDictFieldsTests(unittest.TestCase):
+    def test_key_kept_when_other_device_edits_model(self):
+        base = {"model": "m1", "api_key": "K"}
+        local = {"model": "m1", "api_key": "K"}   # unchanged here
+        remote = {"model": "m2", "api_key": ""}   # phone edited model, key field empty
+        merged, conflicts = sc.merge_dict_fields(
+            base, local, remote, "ai", secret_fields=("api_key",))
+        self.assertEqual(merged["model"], "m2")
+        self.assertEqual(merged["api_key"], "K")
+        self.assertEqual(len(conflicts), 1)
+        self.assertEqual(conflicts[0]["field"], "api_key")
+
+    def test_empty_side_never_deletes_key(self):
+        merged, _ = sc.merge_dict_fields(
+            {"api_key": "K"}, {"api_key": ""}, {"api_key": "K"},
+            "ai", secret_fields=("api_key",))
+        self.assertEqual(merged["api_key"], "K")
+
+    def test_both_sides_clear(self):
+        merged, _ = sc.merge_dict_fields(
+            {"api_key": "K"}, {"api_key": ""}, {"api_key": ""},
+            "ai", secret_fields=("api_key",))
+        self.assertEqual(merged["api_key"], "")
+
+    def test_different_fields_merge_independently(self):
+        merged, conflicts = sc.merge_dict_fields(
+            {"name": "a", "email": "e1"},
+            {"name": "b", "email": "e1"},
+            {"name": "a", "email": "e2"},
+            "person")
+        self.assertEqual(merged, {"name": "b", "email": "e2"})
+        self.assertEqual(conflicts, [])
+
+    def test_missing_remote_key_is_unchanged(self):
+        merged, _ = sc.merge_dict_fields(
+            {"name": "a", "email": "e1"}, {"name": "a", "email": "e1"},
+            {"name": "c"}, "person")
+        self.assertEqual(merged["email"], "e1")
+
+    def test_both_change_same_field_conflict_local_wins(self):
+        merged, conflicts = sc.merge_dict_fields(
+            {"name": "a"}, {"name": "b"}, {"name": "c"}, "person")
+        self.assertEqual(merged["name"], "b")
+        self.assertEqual(conflicts[0]["type"], "person_field_conflict")
+        self.assertEqual(conflicts[0]["field"], "name")
+
+
 class MergeStatesTests(unittest.TestCase):
     def test_jobs_and_scalars(self):
         base = state([row()], PERSON, AI)
@@ -185,6 +232,22 @@ class MergeStatesTests(unittest.TestCase):
         self.assertTrue(report["person_conflict"])
         self.assertFalse(report["ai_conflict"])
         self.assertFalse(report["cv_conflict"])
+
+    def test_ai_key_added_locally_kept_while_remote_edits_model(self):
+        base = state([], {}, dict(AI, api_key=""))
+        local = state([], {}, dict(AI, api_key="new"))
+        remote = state([], {}, dict(AI, model="other"))
+        merged, _ = sc.merge_states(base, local, remote)
+        self.assertEqual(merged["ai"]["api_key"], "new")
+        self.assertEqual(merged["ai"]["model"], "other")
+
+    def test_ai_key_survives_partial_remote_file(self):
+        base = state([], {}, AI)
+        local = state([], {}, dict(AI, model="m2"))
+        remote = state([], {}, {"provider": "groq", "base_url": AI["base_url"]})
+        merged, _ = sc.merge_states(base, local, remote)
+        self.assertEqual(merged["ai"]["api_key"], AI["api_key"])
+        self.assertEqual(merged["ai"]["model"], "m2")
 
     def test_first_sync_base_empty(self):
         merged, report = sc.merge_states(sc.empty_state(), state([row()], PERSON, AI), sc.empty_state())
@@ -260,6 +323,28 @@ class ReadApplicationsTextTests(unittest.TestCase):
         back, bad = core.read_applications_text(text, "")
         self.assertEqual(bad, 0)
         self.assertEqual(back, [row()])
+
+
+class EffectiveSyncConfigTests(unittest.TestCase):
+    def test_blank_token_keeps_saved(self):
+        self.assertEqual(
+            s_sync.effective_sync_config("o/r", "", {"repo": "o/r", "token": "saved"}),
+            {"repo": "o/r", "token": "saved"})
+
+    def test_typed_token_replaces_saved(self):
+        self.assertEqual(
+            s_sync.effective_sync_config("o/r", " new ", {"repo": "o/r", "token": "saved"}),
+            {"repo": "o/r", "token": "new"})
+
+    def test_blank_repo_keeps_saved(self):
+        self.assertEqual(
+            s_sync.effective_sync_config("", "", {"repo": "o/r", "token": "t"}),
+            {"repo": "o/r", "token": "t"})
+
+    def test_defaults_without_saved(self):
+        self.assertEqual(
+            s_sync.effective_sync_config("", "", None),
+            {"repo": s_sync.DEFAULT_SYNC_CONFIG["repo"], "token": ""})
 
 
 class ParseRepoTests(unittest.TestCase):
@@ -471,6 +556,27 @@ class SyncOnceTests(unittest.TestCase):
         self.assertEqual(base["jobs"], [row()])
         # No conflicts on a first sync with an empty remote.
         self.assertFalse(report["job_conflicts"] and report["job_conflicts"][0])
+        # The local files already matched the merged state: nothing to rewrite.
+        self.assertFalse(report["applied"])
+
+    def test_second_sync_is_a_no_op(self):
+        s_sync.sync_once()
+        puts_before = len(self.client.puts)
+        second = s_sync.sync_once()
+        self.assertFalse(second["applied"])
+        # Nothing changed remotely either: no extra commits.
+        self.assertEqual(len(self.client.puts), puts_before)
+        self.assertEqual(self.client.deletes, [])
+
+    def test_remote_change_is_applied(self):
+        s_sync.sync_once()  # establish the base snapshot
+        remote_person = dict(PERSON, name="Remote")
+        self.client.files["person.json"] = (
+            json.dumps(remote_person) + "\n").encode("utf-8")
+        report = s_sync.sync_once()
+        self.assertTrue(report["applied"])
+        details = json.loads((self.tmp / "user_details.json").read_text(encoding="utf-8"))
+        self.assertEqual(details["name"], "Remote")
 
 
 if __name__ == "__main__":

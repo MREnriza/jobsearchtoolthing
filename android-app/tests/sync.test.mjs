@@ -102,6 +102,68 @@ test("mergeValue: conflict -> local wins", () => {
   assert.ok(conflict);
 });
 
+test("mergeDictFields: key kept when other device edits model", () => {
+  const { value, conflicts } = JT_SYNC.mergeDictFields(
+    { model: "m1", api_key: "K" }, { model: "m1", api_key: "K" },
+    { model: "m2", api_key: "" }, "ai", ["api_key"]);
+  assert.equal(value.model, "m2");
+  assert.equal(value.api_key, "K");
+  assert.equal(conflicts.length, 1);
+  assert.equal(conflicts[0].field, "api_key");
+});
+
+test("mergeDictFields: empty side never deletes key", () => {
+  const { value } = JT_SYNC.mergeDictFields(
+    { api_key: "K" }, { api_key: "" }, { api_key: "K" }, "ai", ["api_key"]);
+  assert.equal(value.api_key, "K");
+});
+
+test("mergeDictFields: both sides clear", () => {
+  const { value } = JT_SYNC.mergeDictFields(
+    { api_key: "K" }, { api_key: "" }, { api_key: "" }, "ai", ["api_key"]);
+  assert.equal(value.api_key, "");
+});
+
+test("mergeDictFields: different fields merge independently", () => {
+  const { value, conflicts } = JT_SYNC.mergeDictFields(
+    { name: "a", email: "e1" }, { name: "b", email: "e1" },
+    { name: "a", email: "e2" }, "person");
+  assert.deepEqual(value, { name: "b", email: "e2" });
+  assert.equal(conflicts.length, 0);
+});
+
+test("mergeDictFields: missing remote key is unchanged", () => {
+  const { value } = JT_SYNC.mergeDictFields(
+    { name: "a", email: "e1" }, { name: "a", email: "e1" }, { name: "c" }, "person");
+  assert.equal(value.email, "e1");
+});
+
+test("mergeDictFields: both change same field -> conflict, local wins", () => {
+  const { value, conflicts } = JT_SYNC.mergeDictFields(
+    { name: "a" }, { name: "b" }, { name: "c" }, "person");
+  assert.equal(value.name, "b");
+  assert.equal(conflicts[0].type, "person_field_conflict");
+  assert.equal(conflicts[0].field, "name");
+});
+
+test("mergeStates: ai key added locally kept while remote edits model", () => {
+  const base = state([], {}, { ...AI, api_key: "" });
+  const local = state([], {}, { ...AI, api_key: "new" });
+  const remote = state([], {}, { ...AI, model: "other" });
+  const { state: merged } = JT_SYNC.mergeStates(base, local, remote);
+  assert.equal(merged.ai.api_key, "new");
+  assert.equal(merged.ai.model, "other");
+});
+
+test("mergeStates: ai key survives a partial remote file", () => {
+  const base = state([], {}, AI);
+  const local = state([], {}, { ...AI, model: "m2" });
+  const remote = state([], {}, { provider: "groq", base_url: AI.base_url });
+  const { state: merged } = JT_SYNC.mergeStates(base, local, remote);
+  assert.equal(merged.ai.api_key, AI.api_key);
+  assert.equal(merged.ai.model, "m2");
+});
+
 test("mergeStates: jobs merge + scalar one-side change", () => {
   const base = state([baseRow], PERSON, AI);
   const local = state([baseRow], PERSON, AI);
@@ -123,6 +185,15 @@ test("stateToStoreFiles / storeFilesToState roundtrip with cv", () => {
   assert.deepEqual(back.person, PERSON);
   assert.deepEqual(back.ai, AI);
   assert.ok(back.cv && back.cv.length === 4 && back.cv[0] === 0x25);
+});
+
+test("statesEqual: compares all four parts (cv by bytes)", () => {
+  const a = state([baseRow], PERSON, AI, new Uint8Array([1, 2]));
+  assert.equal(JT_SYNC.statesEqual(a, state([baseRow], PERSON, AI, new Uint8Array([1, 2]))), true);
+  assert.equal(JT_SYNC.statesEqual(a, state([baseRow], PERSON, AI, new Uint8Array([1, 3]))), false);
+  assert.equal(JT_SYNC.statesEqual(a, state([baseRow], { ...PERSON, name: "x" }, AI, new Uint8Array([1, 2]))), false);
+  assert.equal(JT_SYNC.statesEqual(a, state([], PERSON, AI, new Uint8Array([1, 2]))), false);
+  assert.equal(JT_SYNC.statesEqual(a, state([baseRow], PERSON, { ...AI, model: "m" }, new Uint8Array([1, 2]))), false);
 });
 
 test("saveBase / loadBase roundtrip", () => {

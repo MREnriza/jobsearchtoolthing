@@ -764,6 +764,13 @@ for (const id of ["ai-provider", "ai-base-url", "ai-model", "ai-api-key"]) {
       store.set("jt.ai.v1", aiCfg);
     }, 500);
   });
+  // Save at once when the field is left (change fires on blur) so a key
+  // typed just before the app is closed is never lost to the debounce.
+  el(id).addEventListener("change", () => {
+    clearTimeout(aiSaveTimer);
+    aiCfg = currentAiCfg();
+    store.set("jt.ai.v1", aiCfg);
+  });
 }
 el("ai-form").addEventListener("submit", (e) => e.preventDefault());
 el("ai-key-toggle").addEventListener("click", () => {
