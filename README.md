@@ -36,7 +36,7 @@ accent `#0F6CBD`) is intentional on both platforms.
 
 ### Windows — executable (recommended)
 
-1. Download `job_tracker_app.exe` (roughly 90 MB; exact size varies with
+1. Download `job_tracker_app.exe` (roughly 75 MB; exact size varies with
    dependency versions) from the
    [GitHub Releases page](https://github.com/MREnriza/jobsearchtoolthing/releases),
    or build it yourself (see [Build the executable](#build-the-executable)).
@@ -277,9 +277,11 @@ see `android-app/README.md`.)
   fetches; pasted text avoids the issue entirely. (A DNS name that
   merely *resolves* to a private address is not re-checked — a
   documented residual on desktop.)
-- **File safety:** desktop CSV/JSON/DOCX writes are atomic;
-  spreadsheet formula-leading cells are apostrophe-prefixed on write
-  (both platforms), so a downloaded CSV is safe to open in Excel.
+- **File safety:** desktop CSV and JSON writes are atomic (temp file +
+  replace), and each generated DOCX goes to a fresh, collision-free
+  filename so an existing letter is never overwritten; spreadsheet
+  formula-leading cells are apostrophe-prefixed on write (both
+  platforms), so a downloaded CSV is safe to open in Excel.
 - **Signing:** the desktop exe is unsigned (expect the SmartScreen
   prompt). The Android APK is a personally signed release build —
   keep its keystore and password (stored *outside* this repo) backed

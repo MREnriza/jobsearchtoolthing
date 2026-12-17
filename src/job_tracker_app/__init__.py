@@ -10,5 +10,5 @@ Run with ``python -m job_tracker_app`` (or double-click the built
 
 An Android (PWA/APK) version of the same app lives in ``android-app/``
 and mirrors ``app_core`` in ``www/core.js``. See the root ``README.md``
-for usage, data locations, and how the platforms stay in sync.
+for usage, data locations, and how the two platforms stay in parity.
 """

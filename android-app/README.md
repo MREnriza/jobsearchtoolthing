@@ -72,8 +72,9 @@ Use HTTPS or the APK for real data (see
 The service worker (`www/sw.js`) caches the app shell and assets, so
 the app opens offline after the first successful load. AI calls and
 posting fetches still need internet, obviously. If you change shipped
-assets, bump the `VERSION` constant in `sw.js` so installed copies
-pick up the new cache instead of serving the old one.
+assets, bump the version in the `CACHE` constant in `sw.js` (e.g.
+`job-tracker-android-v2`) so installed copies pick up the new cache
+instead of serving the old one.
 
 ## Build the APK
 
@@ -232,8 +233,9 @@ anything under the repo's `assets/` (or the country list in
 2. Run `py tools/gen_countries.py` if `COUNTRIES`/`_ALIAS_SOURCE`
    changed, and `py tools/gen_icons.py` (needs Pillow) if the desktop
    icon changed.
-3. Bump `VERSION` in `www/sw.js`, then reinstall/rebuild (PWA:
-   redeploy + hard refresh; APK: `.\build-apk.ps1`).
+3. Bump the version in `www/sw.js`'s `CACHE` constant, then
+   reinstall/rebuild (PWA: redeploy + hard refresh; APK:
+   `.\build-apk.ps1`).
 
 Never edit `android/app/src/main/assets/public/` directly — `cap sync`
 regenerates it from `www/`.
@@ -274,7 +276,7 @@ detection). Run the desktop suite too after shared-logic changes:
   the keystore changed or is missing (debug fallback). Restore the
   original keystore from your private backup, or uninstall first
   (losing on-device data; export a backup beforehand).
-- **App looks stale after redeploying the PWA:** bump `VERSION` in
+- **App looks stale after redeploying the PWA:** bump the `CACHE` version in
   `www/sw.js` (see [Refreshing bundled assets](#refreshing-bundled-assets));
   the worker deletes superseded caches on activation.
 
@@ -288,7 +290,7 @@ detection). Run the desktop suite too after shared-logic changes:
 | `www/countries.js` | Country list, generated from desktop `app_core.py` (`tools/gen_countries.py`) — do not edit by hand |
 | `www/assets/companies.csv`, `prompt.txt`, `template.docx` | Copies of the desktop `assets/` originals |
 | `www/vendor/pdf.min.mjs`, `pdf.worker.min.mjs` | PDF.js, vendored for on-device CV extraction (`tools/vendor_pdfjs.mjs`) |
-| `www/sw.js`, `www/manifest.webmanifest` | Offline cache (bump `VERSION` to invalidate) + install metadata |
+| `www/sw.js`, `www/manifest.webmanifest` | Offline cache (bump `CACHE` to invalidate) + install metadata |
 | `capacitor.config.json` | App id (`app.jobtracker.android`), web dir, `allowMixedContent: false` |
 | `android/app/src/main/java/app/jobtracker/android/MainActivity.java` | Registers the Downloader plugin before bridge creation |
 | `android/app/src/main/java/app/jobtracker/android/DownloaderPlugin.java` | Native save-to-Downloads (MediaStore API 29+; app folder fallback pre-29) |
