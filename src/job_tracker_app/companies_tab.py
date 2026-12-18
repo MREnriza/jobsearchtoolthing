@@ -1,29 +1,34 @@
 """Component 2 — Companies tab (company index).
 
-Reads ``assets/NL_tech_foodtech_fintech_career_pages.csv`` and shows
-companies grouped by sector in collapsible sections of cards (name,
-IND-sponsor entity, KVK). The CSV holds no URLs: clicking a card opens
+Reads the companies CSV: the shipped
+``assets/NL_tech_foodtech_fintech_career_pages.csv``, or the writable
+``user_data/companies.csv`` once it exists (created by Import CSV or
+Reveal in Explorer, so edits survive in the frozen exe). Companies are
+grouped by sector in collapsible sections of cards (name, IND-sponsor
+entity, KVK). The CSV holds no URLs: clicking a card opens
 ``https://www.google.com/search?q=<company> NL careers`` in a new
 browser tab (``webbrowser.open_new_tab``).
 
 ``refresh()`` re-reads and re-renders only when the CSV changed on disk
 (mtime/size signature) or when forced (the Reload CSV button); sector
 cards are built lazily the first time a sector is expanded, so showing
-the tab and switching back to it stay cheap.
+the tab and switching back to it stay cheap. Live search (debounced)
+filters by company, sector, IND entity and KVK; large result sets stay
+collapsed to keep typing fast.
 """
+import subprocess
+import sys
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
-from tkinter import ttk
+from tkinter import filedialog, messagebox, ttk
 from urllib.parse import quote_plus
 
 from .app_core import (
     ACCENT,
     APP_TITLE,
-    ASSETS_DIR,
     BG,
     BORDER,
-    COMPANIES_CSV_NAME,
     FONT_FAMILY,
     FONT_SEMIBOLD,
     MUTED,
@@ -31,9 +36,76 @@ from .app_core import (
     SURFACE_ALT,
     SURFACE_HOVER,
     TEXT,
+    active_companies_csv,
+    backup_companies_csv,
+    ensure_user_companies_csv,
+    fold_loose,
+    merge_companies,
     read_companies,
+    write_companies,
 )
 from .dialogs import show_error
+
+
+class CompaniesImportDialog(tk.Toplevel):
+    """Ask whether an imported CSV replaces the list or extends it."""
+
+    def __init__(self, parent, imported_count, current_count):
+        super().__init__(parent)
+        self.title("Import companies CSV")
+        self.configure(bg=BG)
+        self.transient(parent)
+        self.resizable(False, False)
+        self.result = None  # "add" / "replace" once the user chooses
+
+        body = ttk.Frame(self, padding=(20, 16))
+        body.pack(fill="both", expand=True)
+
+        bold = tkfont.Font(family=FONT_SEMIBOLD, size=9)
+        self._bold = bold  # keep a reference
+
+        ttk.Label(
+            body,
+            text=f"Found {imported_count} compan{'y' if imported_count == 1 else 'ies'} in the CSV.",
+            font=bold,
+        ).pack(anchor="w")
+        ttk.Label(
+            body,
+            text=(f"Your current list has {current_count} "
+                  f"compan{'y' if current_count == 1 else 'ies'}.\n\n"
+                  "What should happen to it?"),
+            wraplength=380,
+            justify="left",
+        ).pack(anchor="w", pady=(6, 14))
+
+        ttk.Button(
+            body, text="Add to existing list", style="Accent.TButton",
+            command=lambda: self._choose("add"),
+        ).pack(fill="x")
+        ttk.Button(
+            body, text="Replace the current list",
+            command=lambda: self._choose("replace"),
+        ).pack(fill="x", pady=(8, 0))
+        ttk.Button(
+            body, text="Cancel", style="Ghost.TButton", command=self.destroy,
+        ).pack(anchor="e", pady=(12, 0))
+
+        self.bind("<Escape>", lambda e: self.destroy())
+
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+
+    def _choose(self, mode):
+        self.result = mode
+        self.destroy()
+
 
 class CompaniesTab(ttk.Frame):
     """Sector accordions of company cards over a scrollable canvas.
@@ -44,6 +116,9 @@ class CompaniesTab(ttk.Frame):
     """
 
     CARD_MIN_WIDTH = 260
+    # Auto-expand search results only up to this many matches: building
+    # thousands of card widgets per keystroke would make typing lag.
+    SEARCH_AUTO_EXPAND_LIMIT = 200
 
     def __init__(self, parent):
         super().__init__(parent, padding=(20, 16))
@@ -54,12 +129,27 @@ class CompaniesTab(ttk.Frame):
         self._wheel_bound = False
         self._wheel_funcids = {}
         self._csv_signature = None  # (mtime_ns, size) of the CSV last rendered
+        self._search_after_id = None
+        self._search_trace = None
+        self._load_error = None
 
         self._build_ui()
         self.bind("<Destroy>", self._on_destroy_cleanup, add="+")
 
     def _on_destroy_cleanup(self, event):
         if event.widget is self:
+            if self._search_after_id is not None:
+                try:
+                    self.after_cancel(self._search_after_id)
+                except tk.TclError:
+                    pass
+                self._search_after_id = None
+            if self._search_trace is not None:
+                try:
+                    self.search_var.trace_remove("write", self._search_trace)
+                except tk.TclError:
+                    pass
+                self._search_trace = None
             self._on_mousewheel_unbind_all()
 
     def _build_ui(self):
@@ -75,6 +165,9 @@ class CompaniesTab(ttk.Frame):
 
         tk.Label(top, text="Companies", font=self._title_font, bg=BG, fg=TEXT).pack(side="left")
         ttk.Button(top, text="Reload CSV", command=lambda: self.refresh(force=True)).pack(side="left", padx=(12, 0))
+        ttk.Button(top, text="Import CSV…", command=self.import_csv).pack(side="left", padx=(8, 0))
+        ttk.Button(top, text="Reveal in Explorer", command=self.reveal_csv,
+                   style="Ghost.TButton").pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Expand all", command=self.expand_all, style="Ghost.TButton").pack(side="left", padx=(8, 0))
         ttk.Button(top, text="Collapse all", command=self.collapse_all, style="Ghost.TButton").pack(side="left", padx=(8, 0))
 
@@ -90,9 +183,25 @@ class CompaniesTab(ttk.Frame):
         tk.Label(meta, textvariable=self.path_var, bg=BG, fg=MUTED,
                  font=(FONT_FAMILY, 8)).pack(side="right")
 
+        # Live filter: matching by company, sector, IND entity or KVK is
+        # debounced slightly so a fast typist does not rebuild the sector
+        # blocks (and populates matching cards) on every keystroke.
+        search_row = tk.Frame(self, bg=BG)
+        search_row.pack(fill="x", pady=(10, 0))
+        tk.Label(search_row, text="Search", bg=BG, fg=MUTED,
+                 font=(FONT_FAMILY, 9)).pack(side="left", padx=(0, 8))
+        self.search_var = tk.StringVar()
+        self._search_trace = self.search_var.trace_add("write", self._on_search_changed)
+        self.search_entry = ttk.Entry(search_row, textvariable=self.search_var)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        self.search_entry.bind("<Escape>", lambda e: self.search_var.set(""))
+        ttk.Button(search_row, text="Clear", style="Ghost.TButton",
+                   command=lambda: self.search_var.set("")).pack(side="left", padx=(8, 0))
+
         tk.Label(
             self,
-            text="Click a company to open a Google search for “<company> NL careers” in your browser.",
+            text="Search by company, sector, IND entity or KVK. "
+                 "Click a company to open a Google search for “<company> NL careers” in your browser.",
             bg=BG,
             fg=MUTED,
             font=(FONT_FAMILY, 9),
@@ -178,7 +287,134 @@ class CompaniesTab(ttk.Frame):
             self.canvas.yview_scroll(3, "units")
 
     def _companies_csv_path(self):
-        return ASSETS_DIR / COMPANIES_CSV_NAME
+        return active_companies_csv()
+
+    # ------------------------------------------------------------- search
+    def _is_searching(self):
+        return bool(self.search_var.get().strip())
+
+    def _matching_companies(self):
+        """Companies matching the current search text (all when empty)."""
+        query = self.search_var.get().strip()
+        if not query:
+            return list(self.companies)
+        needle = fold_loose(query)
+        matches = []
+        for row in self.companies:
+            hay = fold_loose(
+                f"{row['company']} {row['sector']} {row['entity']} {row['kvk']}")
+            if needle in hay:
+                matches.append(row)
+        return matches
+
+    def _on_search_changed(self, *_args):
+        if self._search_after_id is not None:
+            try:
+                self.after_cancel(self._search_after_id)
+            except tk.TclError:
+                pass
+        self._search_after_id = self.after(150, self._apply_search)
+
+    def _apply_search(self):
+        self._search_after_id = None
+        self._update_status()
+        self._render()
+        self.canvas.yview_moveto(0)
+
+    def _update_status(self):
+        if self._load_error:
+            self.status_var.set(self._load_error)
+            return
+        path = self._companies_csv_path()
+        if not self.companies:
+            if not path.exists():
+                self.status_var.set(f"Companies CSV not found: {path}")
+            else:
+                self.status_var.set("No companies found in the CSV.")
+            return
+        query = self.search_var.get().strip()
+        if query:
+            matches = self._matching_companies()
+            sectors = len({c["sector"] for c in matches})
+            extra = (" · refine to expand"
+                     if len(matches) > self.SEARCH_AUTO_EXPAND_LIMIT else "")
+            self.status_var.set(
+                f"{len(matches)} of {len(self.companies)} companies match “{query}” "
+                f"· {sectors} sector{'s' if sectors != 1 else ''}{extra}")
+            return
+        sectors = len({c["sector"] for c in self.companies})
+        self.status_var.set(
+            f"{len(self.companies)} compan{'y' if len(self.companies) == 1 else 'ies'} "
+            f"in {sectors} sector{'s' if sectors != 1 else ''}")
+
+    def reveal_csv(self):
+        """Open the folder holding the companies CSV in the file explorer.
+
+        The writable copy in ``user_data`` is created from the bundled
+        list on first use, so this works in the frozen exe too (where
+        ``assets/`` is a temporary PyInstaller folder).
+        """
+        try:
+            path = ensure_user_companies_csv()
+        except OSError as exc:
+            show_error(APP_TITLE, f"Could not prepare the companies CSV:\n{exc}", parent=self)
+            return
+        self.refresh(force=True)
+        try:
+            if sys.platform == "win32":
+                # Select the file itself rather than just opening the folder.
+                subprocess.Popen(f'explorer /select,"{path}"')
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(path)])
+            else:
+                subprocess.Popen(["xdg-open", str(path.parent)])
+        except Exception as exc:
+            show_error(APP_TITLE, f"Could not open the file explorer:\n{exc}", parent=self)
+
+    def import_csv(self):
+        """Import a companies CSV as either a replacement or an addition."""
+        source = filedialog.askopenfilename(
+            parent=self, title="Choose a companies CSV to import",
+            filetypes=[("CSV files", "*.csv"), ("All files", "*.*")],
+        )
+        if not source:
+            return
+        try:
+            rows = read_companies(source)
+        except Exception as exc:
+            show_error(APP_TITLE, str(exc), parent=self)
+            return
+        if not rows:
+            messagebox.showinfo(
+                APP_TITLE, "No companies were found in that file, so nothing was imported.",
+                parent=self,
+            )
+            return
+
+        dialog = CompaniesImportDialog(self, len(rows), len(self.companies))
+        self.wait_window(dialog)
+        if not dialog.result:
+            return
+        mode = dialog.result
+
+        backup = None
+        try:
+            if mode == "replace":
+                backup = backup_companies_csv()
+            target = ensure_user_companies_csv()
+            merged = merge_companies(self.companies, rows, mode)
+            write_companies(target, merged["rows"])
+        except OSError as exc:
+            show_error(APP_TITLE, f"Could not save the companies CSV:\n{exc}", parent=self)
+            return
+
+        self.refresh(force=True)
+        lines = [f"Imported {merged['added']} compan{'y' if merged['added'] == 1 else 'ies'}."]
+        if merged["skipped"]:
+            lines.append(f"Skipped {merged['skipped']} already in the list.")
+        if backup is not None:
+            lines.append(f"The previous list was backed up to:\n{backup}")
+        messagebox.showinfo(APP_TITLE, "\n\n".join(lines), parent=self)
 
     def refresh(self, force=False):
         """Re-read and re-render the companies CSV if it changed (or always, if forced)."""
@@ -198,25 +434,19 @@ class CompaniesTab(ttk.Frame):
             # Do not cache the signature on failure: the next refresh
             # must retry (the file may just have been locked/being edited).
             self._csv_signature = None
-            self.status_var.set(f"Could not read CSV: {exc}")
+            self._load_error = f"Could not read CSV: {exc}"
+            self.status_var.set(self._load_error)
             self._render()
             return
         self._csv_signature = signature
+        self._load_error = None
         if not self.companies:
             # A genuinely empty/missing file (a successful read returning
             # no rows) forgets sector state; a transient read failure
             # above deliberately keeps it for the next refresh.
             self._sector_open = {}
 
-        if not path.exists():
-            self.status_var.set(f"CSV not found in the assets folder: {COMPANIES_CSV_NAME}")
-        elif not self.companies:
-            self.status_var.set("No companies found in the CSV.")
-        else:
-            sectors = len({c["sector"] for c in self.companies})
-            self.status_var.set(
-                f"{len(self.companies)} compan{'y' if len(self.companies) == 1 else 'ies'} "
-                f"in {sectors} sector{'s' if sectors != 1 else ''}")
+        self._update_status()
         self._render()
 
     def _render(self):
@@ -224,28 +454,44 @@ class CompaniesTab(ttk.Frame):
             child.destroy()
         self._sector_blocks = []
 
-        if not self.companies:
+        rows = self._matching_companies()
+        searching = self._is_searching()
+        auto_expand = searching and len(rows) <= self.SEARCH_AUTO_EXPAND_LIMIT
+        if not rows:
             msg = "No company data to display."
             path = self._companies_csv_path()
-            if not path.exists():
+            query = self.search_var.get().strip()
+            if self.companies and query:
+                msg = f"No companies match “{query}”."
+            elif not path.exists():
                 msg = (
                     f"Could not find:\n{path}\n\n"
-                    f"Place “{COMPANIES_CSV_NAME}” in the assets folder and click Reload CSV."
+                    "Place a companies CSV in the assets folder or use Import CSV, "
+                    "then click Reload CSV."
                 )
             tk.Label(self.content, text=msg, justify="left", bg=BG, fg=MUTED).pack(anchor="w", padx=4, pady=10)
             return
 
         # Group by sector, preserving first-seen order
         grouped = {}
-        for row in self.companies:
+        for row in rows:
             grouped.setdefault(row["sector"], []).append(row)
 
         # Prune sectors that vanished from the CSV (and default new ones
         # to collapsed), so stale state cannot reopen a re-added sector.
-        self._sector_open = {s: self._sector_open.get(s, False) for s in grouped}
+        # While filtering, keep the state of hidden sectors so clearing
+        # the search restores what was open before.
+        if not searching:
+            self._sector_open = {s: self._sector_open.get(s, False) for s in grouped}
 
         for sector, items in grouped.items():
-            is_open = self._sector_open.get(sector, False)
+            # Search results expand automatically only while there are few
+            # matches; otherwise the sector headers (with counts) are the
+            # result list and open on demand.
+            if searching:
+                is_open = auto_expand
+            else:
+                is_open = self._sector_open.get(sector, False)
 
             # Each sector is a white Fluent card; its header row is a subtle
             # fill that darkens slightly on hover.
@@ -432,8 +678,15 @@ class CompaniesTab(ttk.Frame):
                 card.grid(row=r, column=c, sticky="nsew", padx=6, pady=6)
 
     def _toggle_sector(self, sector):
-        is_open = not self._sector_open.get(sector, False)
-        self._set_sector_state(sector, is_open)
+        # Use the body's actual visibility: while searching, expansion is
+        # derived from the match count rather than _sector_open.
+        is_open = self._sector_open.get(sector, False)
+        for block in self._sector_blocks:
+            if block["sector"] == sector:
+                is_open = bool(block["body"].winfo_manager())
+                break
+        # Search-time clicks are temporary: the next keystroke re-renders.
+        self._set_sector_state(sector, not is_open, remember=not self._is_searching())
 
     def expand_all(self):
         """Open every sector (building its cards) and reflow the layout."""
@@ -449,8 +702,9 @@ class CompaniesTab(ttk.Frame):
         self.content.update_idletasks()
         self._on_content_configure()
 
-    def _set_sector_state(self, sector, is_open):
-        self._sector_open[sector] = is_open
+    def _set_sector_state(self, sector, is_open, remember=True):
+        if remember:
+            self._sector_open[sector] = is_open
 
         for block in self._sector_blocks:
             if block["sector"] != sector:

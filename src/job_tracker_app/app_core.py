@@ -13,8 +13,9 @@ Sections:
   ``assets/`` vs. writable ``user_data/``, Fluent colours, columns,
   statuses, and date formats.
 - CSV data: tolerant read/write of the applications CSV and the
-  companies CSV (header aliases, delimiter sniffing, UTF-8/16/32 and
-  Windows-1252 decoding, formula-injection guard on write), date
+  companies CSV (bundled asset or writable user copy, header aliases,
+  delimiter sniffing, UTF-8/16/32 and Windows-1252 decoding,
+  formula-injection guard on write, add/replace merging), date
   parsing/formatting, and autocomplete helpers (``fold`` /
   ``fold_loose`` / ``rank_matches``) over the built-in country list.
 - Cover-letter inputs: validated/persisted contact details and the
@@ -43,6 +44,7 @@ import ipaddress
 import json
 import os
 import re
+import shutil
 import ssl
 import sys
 import tempfile
@@ -96,6 +98,11 @@ ASSETS_DIR = Path(getattr(sys, "_MEIPASS", PROJECT_ROOT)) / "assets"
 USER_DATA_DIR = PROJECT_ROOT / "user_data"
 DATA_FILE = USER_DATA_DIR / "job_tracker.csv"
 COMPANIES_CSV_NAME = "NL_tech_foodtech_fintech_career_pages.csv"
+# Writable copy of the companies index. When it exists it shadows the
+# read-only bundled CSV in assets/, so imports and edits survive in the
+# frozen exe (whose assets/ lives in a temporary PyInstaller folder).
+USER_COMPANIES_CSV = USER_DATA_DIR / "companies.csv"
+COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK"]
 USER_CV_DIR = USER_DATA_DIR / "userCV"
 COVER_LETTER_DIR = USER_DATA_DIR / "cover letters"
 COVER_PROMPT_FILE = ASSETS_DIR / "cover letter prompt.txt"
@@ -371,6 +378,123 @@ def read_companies(path):
             "kvk": cell("kvk"),
         })
     return rows
+
+
+def active_companies_csv():
+    """Return the companies CSV in effect.
+
+    The writable ``user_data/companies.csv`` wins when it exists; otherwise
+    the shipped copy in ``assets/`` is used.
+    """
+    return USER_COMPANIES_CSV if USER_COMPANIES_CSV.exists() else ASSETS_DIR / COMPANIES_CSV_NAME
+
+
+def ensure_user_companies_csv():
+    """Create the editable companies CSV in ``user_data`` if missing.
+
+    Seeded from the bundled asset so the first reveal/import starts from the
+    shipped list. Returns the path of the writable copy.
+    """
+    ensure_user_data_directory()
+    if not USER_COMPANIES_CSV.exists():
+        source = ASSETS_DIR / COMPANIES_CSV_NAME
+        if source.exists():
+            shutil.copyfile(source, USER_COMPANIES_CSV)
+        else:
+            write_companies(USER_COMPANIES_CSV, [])
+    return USER_COMPANIES_CSV
+
+
+def backup_companies_csv():
+    """Copy the active companies CSV to a timestamped file in user_data.
+
+    Returns the backup path, or ``None`` when there is nothing to back up.
+    """
+    source = active_companies_csv()
+    if not source.exists():
+        return None
+    ensure_user_data_directory()
+    stamp = datetime.now().strftime("%Y%m%d_%H%M%S%f")
+    backup = USER_DATA_DIR / f"companies_backup_{stamp}.csv"
+    shutil.copy2(source, backup)
+    return backup
+
+
+def write_companies(path, rows):
+    """Write company rows to a CSV file atomically (temp file, then replace)."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=path.stem + "_", suffix=".tmp", dir=str(path.parent))
+    try:
+        # utf-8-sig so Excel opens accents/umlauts correctly.
+        with os.fdopen(fd, "w", encoding="utf-8-sig", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(COMPANIES_HEADERS)
+            for r in rows:
+                writer.writerow([
+                    _csv_safe_cell(r.get("company", "")),
+                    _csv_safe_cell(r.get("sector", "")),
+                    _csv_safe_cell(r.get("entity", "")),
+                    _csv_safe_cell(r.get("kvk", "")),
+                ])
+        os.replace(tmp, path)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _company_key(name):
+    return fold_loose(str(name or ""))
+
+
+def _clean_company_rows(rows):
+    """Drop blank/duplicate companies (by folded name) and normalise fields."""
+    seen = set()
+    out = []
+    for r in rows or []:
+        company = str(r.get("company") or "").strip()
+        if not company:
+            continue
+        key = _company_key(company)
+        if key in seen:
+            continue
+        seen.add(key)
+        sector = str(r.get("sector") or "").strip() or "Other"
+        out.append({
+            "company": company,
+            "sector": sector,
+            "entity": str(r.get("entity") or "").strip(),
+            "kvk": str(r.get("kvk") or "").strip(),
+        })
+    return out
+
+
+def merge_companies(existing, imported, mode):
+    """Merge imported companies into the current list.
+
+    ``mode="add"`` keeps the existing rows and appends companies whose name
+    is not already present (case/accent-insensitive). ``mode="replace"``
+    uses the imported rows only. Duplicates within either list are dropped.
+
+    Returns ``{"rows": [...], "added": n, "skipped": n}``.
+    """
+    imported_rows = _clean_company_rows(imported)
+    if mode == "replace":
+        return {"rows": imported_rows, "added": len(imported_rows), "skipped": 0}
+    rows = _clean_company_rows(existing)
+    seen = {_company_key(r["company"]) for r in rows}
+    added = 0
+    for r in imported_rows:
+        key = _company_key(r["company"])
+        if key in seen:
+            continue
+        seen.add(key)
+        rows.append(r)
+        added += 1
+    return {"rows": rows, "added": added, "skipped": len(imported_rows) - added}
 
 
 def _read_text(path):

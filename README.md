@@ -126,20 +126,45 @@ the next successful change, so don't quit before one succeeds.
 
 ### Companies — Dutch company index
 
-Browse the shipped `assets/NL_tech_foodtech_fintech_career_pages.csv`:
-**338 companies in 12 sectors**, grouped into collapsible sector
-accordions with a live count in the status line. Each card shows the
-company name, its IND-sponsor entity, and its KVK number (`—` when
-blank). **Clicking a card opens a Google search for
-`"<company> NL careers"`** in a new browser tab — the CSV holds no
-URLs. To extend the list, edit the CSV (keep the header row) and
-reload/rebuild as described under [Customising data](#customising-data).
+Browse the companies CSV: the shipped
+`assets/NL_tech_foodtech_fintech_career_pages.csv`
+(**338 companies in 12 sectors**) or your own imported list. Companies
+are grouped into collapsible sector accordions with a live count in
+the status line. Each card shows the company name, its IND-sponsor
+entity, and its KVK number (`—` when blank). **Clicking a card opens a
+Google search for `"<company> NL careers"`** in a new browser tab — the
+CSV holds no URLs.
+
+Both platforms have live search across company name, sector, IND
+entity and KVK. On desktop, large result sets show the matching sector
+headers with counts (expand one to browse) so typing stays fast even
+with a multi-thousand-company list.
+
+- **Import CSV** reads a companies CSV (same tolerant parser as the
+  jobs import: header aliases, comma/semicolon/tab/pipe delimiters,
+  UTF-8/16/32 and Windows-1252) and asks whether to **add** to the
+  current list or **replace** it. *Add* skips companies already present
+  (matched by name, ignoring case and accents); *Replace* backs up the
+  current list first.
+- **Reveal in Explorer** opens the folder containing the writable
+  `user_data/companies.csv`. It is created from the shipped list on
+  first use, so the button works in the exe too (whose bundled
+  `assets/` lives in a temporary PyInstaller folder). On Android there
+  is no explorer location for app data, so the same button slot is
+  **Export CSV**, which saves the active list to Downloads for opening
+  from the Files app.
+
+Once `user_data/companies.csv` exists it shadows the bundled asset;
+delete it on desktop to go back to the shipped list. To extend the
+default list, edit the CSV (keep the header row) and reload/rebuild as
+described under [Customising data](#customising-data).
 
 - **Desktop:** cards build lazily on first expansion and reflow with
   the window; the tab re-reads the CSV only when it changes on disk,
   or when you click **Reload CSV**.
 - **Android:** the same CSV is bundled with the app (searchable);
-  refresh it by re-copying the asset and reinstalling/rebuilding.
+  imported lists are stored on-device and survive reloads. Refresh the
+  bundled list by re-copying the asset and reinstalling/rebuilding.
 
 ### Cover letter — generate a tailored DOCX
 
@@ -227,6 +252,8 @@ Desktop `user_data` contents:
 | Path | What it is |
 |---|---|
 | `job_tracker.csv` | Your applications |
+| `companies.csv` | Companies index after an import or edit (shadows the bundled list) |
+| `companies_backup_*.csv` | Automatic backup made before replacing the companies list |
 | `user_details.json` | Your Details + optional introduction profile |
 | `ai_settings.json` | AI provider settings, including your API key |
 | `userCV\*.pdf` | Your CV — exactly one PDF is used |
@@ -248,6 +275,10 @@ see `android-app/README.md`.)
   on either side to bring a file in (Add skips duplicates, Replace
   backs up first). This is the supported sync mechanism in both
   directions.
+- **Companies:** the companies CSV uses the same format on both
+  platforms. **Export CSV** on Android (or the file opened by
+  **Reveal in Explorer** on desktop) can be imported on the other side
+  with **Import CSV**, in Add or Replace mode.
 - **Everything else (details, AI settings, CV text, jobs):** on
   Android, **Backup (all data)** downloads one JSON file and
   **Restore backup** reads it back on another install or phone. The
@@ -384,12 +415,12 @@ underlying rules stay identical.
 ### Tests
 
 ```powershell
-py -m unittest discover -s tests -v   # desktop: 91 tests, non-GUI core, no network/display
-cd android-app; npm test              # Android: 36 tests (core, DOCX, security)
+py -m unittest discover -s tests -v   # desktop: 94 tests, non-GUI core, no network/display
+cd android-app; npm test              # Android: 37 tests (core, DOCX, security)
 ```
 
 The desktop suite covers dates, CSV read/write (delimiters, encodings,
-quoting, formula guard), companies parsing, URL/Workday handling,
+quoting, formula guard), companies parsing/merging/writing, URL/Workday handling,
 charset decoding, SSRF literal blocking, AI JSON/body normalisation,
 model eligibility and the mocked chat call, details/intro validation,
 filename helpers, HTML extraction, encrypted PDFs, and DOCX filling.
@@ -426,11 +457,15 @@ Full instructions: [`android-app/README.md`](android-app/README.md#build-the-apk
 
 ### Customising data
 
-- **Companies:** edit `assets/NL_tech_foodtech_fintech_career_pages.csv`
-  (keep the header row; `Company`, `Sector`, `Entity in IND sponsor list`,
-  and `KVK` columns, common aliases recognised), click **Reload CSV**
-  on desktop, then re-copy it to `android-app/www/assets/companies.csv`
-  for Android.
+- **Companies:** use **Import CSV** on either platform (add or replace),
+  or edit `user_data/companies.csv` directly on desktop (**Reveal in
+  Explorer** opens it). The shipped default stays in
+  `assets/NL_tech_foodtech_fintech_career_pages.csv`; keep the header
+  row (`Company`, `Sector`, `Entity in IND sponsor list`, `KVK` columns,
+  common aliases recognised) and click **Reload CSV** on desktop, then
+  re-copy it to `android-app/www/assets/companies.csv` for Android. An
+  imported list shadows the bundled one until the user copy is deleted
+  (desktop) or app storage is cleared (Android).
 - **Prompt / template:** edit `assets/cover letter prompt.txt` and
   `assets/templatecoverletter.docx`. Keep the template placeholders
   (`[Date in…`, `[Company/Hirer Name]`, `[Body here]`, plus the

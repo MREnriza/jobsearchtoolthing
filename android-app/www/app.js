@@ -6,6 +6,7 @@
  *   jt.person.v1  { details, intro } contact + introduction profile
  *   jt.ai.v1      AI settings incl. API key (sent only to that provider)
  *   jt.cv.v1      { name, text } extracted CV text
+ *   jt.companies.v1  imported companies list (shadows assets/companies.csv)
  * There is no server or sync; files move only via explicit
  * Export/Import CSV and Backup/Restore user actions. All user-derived
  * text is rendered with textContent/createElement (no innerHTML sinks).
@@ -472,9 +473,19 @@ el("restore-input").addEventListener("change", async (e) => {
 // ------------------------------------------------------------------ companies
 let companies = [];
 let companiesError = null;
+let companiesImported = false;
 const openSectors = new Set();
 
 async function loadCompanies() {
+  // An imported list is stored on-device and shadows the bundled asset,
+  // so it survives reloads (and works offline in the APK).
+  const saved = store.get("jt.companies.v1", null);
+  if (Array.isArray(saved)) {
+    companies = JT.mergeCompanies([], saved, "replace").rows;
+    companiesImported = true;
+    renderCompanies();
+    return;
+  }
   try {
     const resp = await fetch("assets/companies.csv");
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
@@ -487,6 +498,14 @@ async function loadCompanies() {
     el("companies-error").hidden = false;
     el("companies-status").textContent = "";
   }
+}
+function saveCompanies() {
+  companiesImported = true;
+  companiesError = null;
+  const err = el("companies-error");
+  err.textContent = "";
+  err.hidden = true;
+  store.set("jt.companies.v1", companies);
 }
 function sectorGroups() {
   const q = JT.foldLoose(el("company-search").value);
@@ -509,8 +528,8 @@ function renderCompanies() {
   const total = companies.length;
   const shown = [...groups.values()].reduce((n, rows) => n + rows.length, 0);
   el("companies-status").textContent = total
-    ? (searching ? `${shown} of ${total} companies · ${groups.size} sector(s)` : `${total} companies · ${groups.size} sectors`)
-    : "Loading companies…";
+    ? (searching ? `${shown} of ${total} companies · ${groups.size} sector(s)` : `${total} companies · ${groups.size} sectors${companiesImported ? " · imported" : ""}`)
+    : (companiesImported ? "No companies in the imported list." : "Loading companies…");
   for (const [sector, rows] of groups) {
     const open = searching || openSectors.has(sector);
     const box = h("div", "sector");
@@ -553,6 +572,67 @@ el("companies-expand").addEventListener("click", () => {
   renderCompanies();
 });
 el("companies-collapse").addEventListener("click", () => { openSectors.clear(); renderCompanies(); });
+
+// Import / export (the Android "reveal" equivalent saves to Downloads).
+el("companies-reveal-btn").addEventListener("click", () => {
+  if (!companies.length) { toast("No companies to export.", true); return; }
+  downloadBytes(new TextEncoder().encode("\ufeff" + JT.companiesToCsv(companies)), "companies.csv", "text/csv;charset=utf-8");
+  toast("Saved companies.csv — open it from your Downloads folder (Files app on Android).");
+});
+el("companies-import-btn").addEventListener("click", () => el("companies-import-input").click());
+
+let pendingCompaniesImport = null;
+el("companies-import-input").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  e.target.value = "";
+  if (!file) return;
+  try {
+    const text = JT.decodeTextBytes(new Uint8Array(await file.arrayBuffer()));
+    const rows = JT.readCompaniesText(text);
+    if (!rows.length) { toast("That CSV has no companies.", true); return; }
+    pendingCompaniesImport = rows;
+    el("companies-import-message").textContent =
+      `Found ${rows.length} compan${rows.length === 1 ? "y" : "ies"} in ${file.name}. ` +
+      `Your current list has ${companies.length}. What should happen to it?`;
+    el("companies-import-dialog").showModal();
+  } catch (err) {
+    toast(err.message, true);
+  }
+});
+function closeCompaniesImportDialog() {
+  const d = el("companies-import-dialog");
+  if (d.open) d.close();
+  pendingCompaniesImport = null;
+}
+el("companies-import-dialog").addEventListener("close", () => { pendingCompaniesImport = null; });
+el("companies-import-cancel").addEventListener("click", closeCompaniesImportDialog);
+el("companies-import-add").addEventListener("click", () => {
+  if (!pendingCompaniesImport) return closeCompaniesImportDialog();
+  const merged = JT.mergeCompanies(companies, pendingCompaniesImport, "add");
+  if (merged.added) {
+    companies = merged.rows;
+    saveCompanies();
+    renderCompanies();
+    toast(`Imported ${merged.added} new compan${merged.added === 1 ? "y" : "ies"}${merged.skipped ? `, skipped ${merged.skipped} already present` : ""}.`);
+  } else {
+    toast("Everything in that file is already here — nothing added.", true);
+  }
+  closeCompaniesImportDialog();
+});
+el("companies-import-replace").addEventListener("click", async () => {
+  if (!pendingCompaniesImport) return closeCompaniesImportDialog();
+  const ok = await confirmAction("Replace all companies?",
+    "Your current companies list will be replaced by the imported file. A backup CSV of the current list downloads first.", "Replace all");
+  if (!ok) return;
+  if (companies.length) {
+    downloadBytes(new TextEncoder().encode("\ufeff" + JT.companiesToCsv(companies)), "companies_backup_before_import.csv", "text/csv;charset=utf-8");
+  }
+  companies = JT.mergeCompanies(companies, pendingCompaniesImport, "replace").rows;
+  saveCompanies();
+  renderCompanies();
+  toast(`Replaced with ${companies.length} compan${companies.length === 1 ? "y" : "ies"}.`);
+  closeCompaniesImportDialog();
+});
 
 // ------------------------------------------------------------------ your details + intro
 function currentDetails() {

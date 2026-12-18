@@ -108,6 +108,11 @@
         </div>
       </div>
       <p class="hint">Dutch tech, foodtech and fintech companies. Tap a company to search for its careers page.</p>
+      <div class="row gap wrap">
+        <button id="companies-import-btn" class="btn small" type="button">⬆ Import CSV…</button>
+        <button id="companies-reveal-btn" class="btn small" type="button">⬇ Export CSV</button>
+      </div>
+      <input id="companies-import-input" type="file" accept=".csv,text/csv,text/plain" hidden>
       <label>Search companies
         <input id="company-search" type="search" placeholder="Name, sector, IND entity or KVK…">
       </label>
@@ -265,6 +270,17 @@
     <button id="import-cancel" class="btn" type="button">Cancel</button>
   </div>
   <p class="hint">“Add” skips exact duplicates (same role, company and date). “Replace” first downloads a backup of your current list.</p>
+</dialog>
+
+<dialog id="companies-import-dialog">
+  <h3>Import companies CSV</h3>
+  <p id="companies-import-message"></p>
+  <div class="btn-grid">
+    <button id="companies-import-add" class="btn primary" type="button">Add to existing</button>
+    <button id="companies-import-replace" class="btn danger" type="button">Replace all</button>
+    <button id="companies-import-cancel" class="btn" type="button">Cancel</button>
+  </div>
+  <p class="hint">“Add” skips companies already in the list (matched by name). “Replace” first downloads a backup of your current list.</p>
 </dialog>
 
 <div id="toast" class="toast" hidden></div>

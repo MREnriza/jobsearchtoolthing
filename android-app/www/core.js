@@ -2,7 +2,7 @@
  * Job Tracker core logic for Android — a port of the non-GUI parts of
  * src/job_tracker_app/app_core.py: CSV read/write (aliases, delimiters,
  * encodings, formula guard), dates, countries/autocomplete, companies
- * parsing, user-details/intro validation, job-posting helpers
+ * parsing/merging/writing, user-details/intro validation, job-posting helpers
  * (Workday conversion, HTML-to-text, closed-posting detection),
  * AI model ranking/normalisation, and cover-letter filename rules.
  *
@@ -27,6 +27,7 @@
     ["status", "Status"], ["date", "Date Applied"],
   ];
   const HEADERS = COLUMNS.map((c) => c[1]);
+  const COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK"];
   const DEFAULT_STATUSES = ["Applied", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
   const STATUS_COLORS = {
     Applied: ["#EAF1FB", "#14406B"],
@@ -315,6 +316,51 @@
       out.push({ company, sector: cell(line, "sector") || "Other", entity: cell(line, "entity"), kvk: cell(line, "kvk") });
     }
     return out;
+  }
+
+  function companiesToCsv(rows) {
+    const lines = [COMPANIES_HEADERS.map(csvEscape).join(",")];
+    for (const r of rows || []) {
+      lines.push([
+        csvEscape(r.company || ""), csvEscape(r.sector || ""),
+        csvEscape(r.entity || ""), csvEscape(r.kvk || ""),
+      ].join(","));
+    }
+    return lines.join("\r\n") + "\r\n";
+  }
+  function companyKey(name) { return foldLoose(name); }
+  function cleanCompanyRows(rows) {
+    const seen = new Set();
+    const out = [];
+    for (const r of rows || []) {
+      const company = String((r && r.company) || "").trim();
+      if (!company) continue;
+      const key = companyKey(company);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({
+        company,
+        sector: String((r && r.sector) || "").trim() || "Other",
+        entity: String((r && r.entity) || "").trim(),
+        kvk: String((r && r.kvk) || "").trim(),
+      });
+    }
+    return out;
+  }
+  function mergeCompanies(existing, imported, mode) {
+    const importedRows = cleanCompanyRows(imported);
+    if (mode === "replace") return { rows: importedRows, added: importedRows.length, skipped: 0 };
+    const rows = cleanCompanyRows(existing);
+    const seen = new Set(rows.map((r) => companyKey(r.company)));
+    let added = 0;
+    for (const r of importedRows) {
+      const key = companyKey(r.company);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(r);
+      added++;
+    }
+    return { rows, added, skipped: importedRows.length - added };
   }
 
   function csvSafeCell(value) {
@@ -991,6 +1037,7 @@
     statusTagName,
     parseCsvRows, decodeTextBytes, readApplicationsText, readCompaniesText,
     csvSafeCell, applicationsToCsv, dedupeKey, mergeImported,
+    companiesToCsv, mergeCompanies,
     normalizeUserDetails, validateUserDetails, normalizeIntroProfile, validateIntroProfile,
     isValidUrl, isLoopbackHost, looksLikeClosedPosting,
     htmlToTextAndLinks, employerLinkCandidates, workdayCxsUrl, workdayTextFromJson,

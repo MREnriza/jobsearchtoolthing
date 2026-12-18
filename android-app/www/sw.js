@@ -3,7 +3,7 @@
  * changes so installed PWAs drop the old cache on activation.
  * Personal data lives in localStorage, never here, and cross-origin
  * requests (AI/posting fetches) are never intercepted. */
-const CACHE = "job-tracker-android-v1";
+const CACHE = "job-tracker-android-v2";
 const ASSETS = [
   "./",
   "./index.html",

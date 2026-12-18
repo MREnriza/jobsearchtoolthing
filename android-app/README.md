@@ -146,7 +146,12 @@ newer, target SDK 35, and a single permission — `INTERNET`.
     install/phone reads it back after confirmation. The backup
     contains your API key and CV text — treat it like a private file.
 - **Companies:** sector accordions with search; tap a card to run the
-  same `"<company> NL careers"` Google search as desktop.
+  same `"<company> NL careers"` Google search as desktop. **Import CSV**
+  asks whether to add to the current list or replace it (backup download
+  first); imported lists are stored on-device and shadow the bundled
+  CSV. **Export CSV** saves the active list to Downloads (the Android
+  equivalent of desktop's *Reveal in Explorer*, since app storage has no
+  explorer location).
 - **Cover letter:**
   - *CV:* import a PDF (text extracted **on the phone** with PDF.js;
     scanned and password-protected PDFs are rejected with an
@@ -182,7 +187,7 @@ only the interaction shape differs:
 | Double-click cell editing (commits on leaving the cell) | **Edit** button per card (all fields, same validation) |
 | Multi-select delete | Per-card delete + Undo |
 | `Ctrl+Z/Y/F` shortcuts | Undo/Redo buttons |
-| Companies re-read on disk change / **Reload CSV** | Bundled CSV, refreshed by reinstalling/rebuilding |
+| Companies re-read on disk change / **Reload CSV** / **Reveal in Explorer** | Bundled CSV or imported on-device list; **Import CSV** (add/replace) and **Export CSV** to Downloads |
 | CV is exactly one PDF in `user_data\userCV\` (folder re-checked every 2 s) | One imported PDF's extracted text (or pasted text) stored on-device |
 | *Open file / Open folder* for results | Download / Share of the generated `.docx` |
 | `user_data/` folder | On-device storage keys (`jt.*.v1`); desktop folder untouched |
@@ -246,7 +251,7 @@ regenerates it from `www/`.
 npm test
 ```
 
-Node's built-in runner executes 36 tests in three files:
+Node's built-in runner executes 37 tests in three files:
 `tests/core.test.mjs` (the ported core: CSV, dates, countries,
 validation, AI normalisation/ranking, mocked AI call),
 `tests/docx.test.mjs` (fills the real template, round-trips through
@@ -302,4 +307,6 @@ detection). Run the desktop suite too after shared-logic changes:
 
 Personal data keys in on-device storage: `jt.jobs.v1` (applications),
 `jt.person.v1` (details + intro profile), `jt.ai.v1` (AI settings
-including API key), `jt.cv.v1` (extracted CV text + file name).
+including API key), `jt.cv.v1` (extracted CV text + file name),
+`jt.companies.v1` (imported companies list; shadows the bundled CSV
+until cleared).

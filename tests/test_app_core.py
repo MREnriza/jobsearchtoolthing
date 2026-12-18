@@ -110,6 +110,48 @@ class CompaniesCsvTests(unittest.TestCase):
     def test_missing_file_is_empty(self):
         self.assertEqual(c.read_companies(Path(tempfile.mkdtemp()) / "nope.csv"), [])
 
+    def test_write_round_trip_and_formula_guard(self):
+        path = Path(tempfile.mkdtemp(prefix="jt_core_test_")) / "cos.csv"
+        c.write_companies(path, [
+            {"company": "=Acme", "sector": "Tech", "entity": "Acme B.V.", "kvk": "123"},
+            {"company": "Café", "sector": "", "entity": "", "kvk": ""},
+        ])
+        raw = path.read_bytes().decode("utf-8-sig")
+        self.assertIn("'=Acme", raw)
+        rows = c.read_companies(path)
+        self.assertEqual(rows[0], {"company": "'=Acme", "sector": "Tech",
+                                   "entity": "Acme B.V.", "kvk": "123"})
+        self.assertEqual(rows[1]["sector"], "Other")
+
+    def test_merge_companies_add_skips_by_name_and_replace_uses_import(self):
+        existing = [{"company": "Acme", "sector": "Tech", "entity": "", "kvk": "1"}]
+        imported = [
+            {"company": "ACME", "sector": "Other", "entity": "", "kvk": "9"},
+            {"company": "Café", "sector": "Food", "entity": "", "kvk": ""},
+            {"company": "cafe", "sector": "Food", "entity": "", "kvk": ""},
+        ]
+        merged = c.merge_companies(existing, imported, "add")
+        self.assertEqual([r["company"] for r in merged["rows"]], ["Acme", "Café"])
+        self.assertEqual((merged["added"], merged["skipped"]), (1, 1))
+        replaced = c.merge_companies(existing, imported, "replace")
+        self.assertEqual([r["company"] for r in replaced["rows"]], ["ACME", "Café"])
+
+    def test_user_companies_csv_shadows_bundled_asset(self):
+        folder = Path(tempfile.mkdtemp(prefix="jt_core_test_"))
+        assets = folder / "assets"
+        assets.mkdir()
+        (assets / c.COMPANIES_CSV_NAME).write_text(
+            "Company,Sector\nBundled,Tech\n", encoding="utf-8")
+        user_data = folder / "user_data"
+        with mock.patch.object(c, "ASSETS_DIR", assets), \
+                mock.patch.object(c, "USER_DATA_DIR", user_data), \
+                mock.patch.object(c, "USER_COMPANIES_CSV", user_data / "companies.csv"):
+            self.assertEqual(c.active_companies_csv(), assets / c.COMPANIES_CSV_NAME)
+            created = c.ensure_user_companies_csv()
+            self.assertTrue(created.exists())
+            self.assertEqual(c.active_companies_csv(), created)
+            self.assertEqual(c.read_companies(created)[0]["company"], "Bundled")
+
 
 class UrlTests(unittest.TestCase):
     def test_is_valid_url(self):

@@ -80,6 +80,31 @@ test("readCompaniesText with shipped CSV", () => {
   assert.ok(rows.every((r) => r.company));
 });
 
+test("companiesToCsv round trip and mergeCompanies add/replace", () => {
+  const csv = JT.companiesToCsv([
+    { company: "Acme, Inc", sector: "Tech", entity: "Acme B.V.", kvk: "123" },
+    { company: "=Formula", sector: "", entity: "", kvk: "" },
+  ]);
+  assert.ok(csv.startsWith("Company,Sector,Entity in IND sponsor list,KVK\r\n"));
+  assert.ok(csv.includes('"Acme, Inc"'));
+  assert.ok(csv.includes("'=Formula"));
+  const back = JT.readCompaniesText(csv);
+  assert.equal(back[0].company, "Acme, Inc");
+  assert.equal(back[1].sector, "Other");
+
+  const existing = [{ company: "Acme", sector: "Tech", entity: "", kvk: "1" }];
+  const imported = [
+    { company: "ACME", sector: "Other", entity: "", kvk: "9" },
+    { company: "Café", sector: "Food", entity: "", kvk: "" },
+    { company: "cafe", sector: "Food", entity: "", kvk: "" },
+  ];
+  const merged = JT.mergeCompanies(existing, imported, "add");
+  assert.deepEqual(merged.rows.map((r) => r.company), ["Acme", "Café"]);
+  assert.equal(merged.added, 1);
+  assert.equal(merged.skipped, 1);
+  assert.deepEqual(JT.mergeCompanies(existing, imported, "replace").rows.map((r) => r.company), ["ACME", "Café"]);
+});
+
 test("user details validation mirrors desktop rules", () => {
   const good = { name: "José Núñez", email: "jose@example.nl", phone: "+31 6 1234 5678", location: "Enschede, Netherlands" };
   assert.deepEqual(JT.validateUserDetails(good), []);
