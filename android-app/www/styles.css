@@ -18,6 +18,8 @@
   --accent-dark: #0F548C;
   --danger: #C50F1F;
   --success: #107C10;
+  --radius-control: 4px;
+  --radius-card: 8px;
   --tabbar-h: 64px;
 }
 
@@ -48,7 +50,7 @@ body {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
 }
-.appbar-icon { width: 40px; height: 40px; border-radius: 9px; }
+.appbar-icon { width: 40px; height: 40px; border-radius: var(--radius-card); }
 .appbar h1 { font-size: 20px; margin: 0; font-weight: 600; }
 .appbar p { margin: 0; font-size: 13px; color: var(--muted); }
 
@@ -61,7 +63,7 @@ main {
 .card {
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
+  border-radius: var(--radius-card);
   padding: 16px;
   margin-bottom: 12px;
 }
@@ -84,7 +86,7 @@ input:not([type="file"]), select, textarea {
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
 }
 textarea { resize: vertical; }
 input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent); }
@@ -99,8 +101,9 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
   color: var(--text);
   background: var(--surface);
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
 }
 .btn:active { background: var(--pressed); }
 .btn:disabled { opacity: 0.45; cursor: default; }
@@ -110,6 +113,21 @@ input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); ou
 .btn.small { min-height: 36px; padding: 5px 10px; font-size: 13px; }
 .btn.big { width: 100%; min-height: 52px; font-size: 17px; }
 .btn-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+
+/* Fluent interaction states: quiet hover fills on pointer devices and a
+ * visible accent focus ring for keyboard users. */
+@media (hover: hover) {
+  .btn:hover:not(:disabled) { background: var(--surface-alt); border-color: #8A8886; }
+  .btn.primary:hover:not(:disabled) { background: var(--accent-dark); border-color: var(--accent-dark); }
+  .company-card:hover { background: var(--surface-alt); border-color: var(--accent); }
+  .sector > button:hover { background: var(--pressed); }
+  .tabbar-btn:hover { color: var(--text); }
+}
+.btn:focus-visible, .company-card:focus-visible, .sector > button:focus-visible,
+.tabbar-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
 
 .row { display: flex; align-items: center; }
 .row.gap { gap: 8px; }
@@ -127,7 +145,7 @@ label.grow { flex: 1; }
   background: #FFF4CE;
   border: 1px solid #E6C87A;
   color: #6B5310;
-  border-radius: 8px;
+  border-radius: var(--radius-card);
   padding: 10px 12px;
   font-size: 14px;
 }
@@ -138,7 +156,7 @@ label.grow { flex: 1; }
 .job-card {
   border: 1px solid var(--border);
   border-left: 5px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   padding: 10px 12px;
   margin-bottom: 8px;
   background: var(--surface-alt);
@@ -170,7 +188,7 @@ label.grow { flex: 1; }
 .edit-form { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--border); }
 
 /* ---------- companies ---------- */
-.sector { border: 1px solid var(--border); border-radius: 10px; margin-bottom: 8px; overflow: hidden; }
+.sector { border: 1px solid var(--border); border-radius: var(--radius-card); margin-bottom: 8px; overflow: hidden; }
 .sector > button {
   width: 100%;
   min-height: 48px;
@@ -185,6 +203,7 @@ label.grow { flex: 1; }
   background: var(--surface-alt);
   border: 0;
   cursor: pointer;
+  transition: background-color 120ms ease;
 }
 .sector .count { font-size: 12px; color: var(--muted); font-weight: 400; white-space: nowrap; }
 .sector .cards { padding: 8px; display: grid; gap: 8px; }
@@ -193,9 +212,10 @@ label.grow { flex: 1; }
   font: inherit;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
+  border-radius: var(--radius-card);
   padding: 10px 12px;
   cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease;
   width: 100%;
 }
 .company-card:active { background: var(--pressed); }
@@ -212,7 +232,7 @@ pre#gen-preview {
   word-break: break-word;
   background: var(--surface-alt);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-control);
   padding: 12px;
   font-family: inherit;
   font-size: 14px;
@@ -249,7 +269,7 @@ pre#gen-preview {
 /* ---------- dialogs & toast ---------- */
 dialog {
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: var(--radius-card);
   padding: 20px;
   max-width: min(92vw, 420px);
   width: 100%;
@@ -264,7 +284,7 @@ dialog h3 { margin-top: 0; }
   z-index: 40;
   background: #242424;
   color: #fff;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   padding: 12px 16px;
   font-size: 14px;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3);

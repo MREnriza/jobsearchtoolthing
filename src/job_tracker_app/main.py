@@ -78,14 +78,25 @@ class JobTrackerApp(ttk.Frame):
         nav = tk.Frame(self, bg=SURFACE, padx=16, pady=10)
         nav.pack(fill="x")
 
-        # Brand mark: a solid accent tile with the app initials.
-        mark = tk.Frame(nav, bg=ACCENT, width=32, height=32)
+        # Brand mark: the app logo, scaled down to a compact header tile.
+        mark = tk.Frame(nav, bg=SURFACE, width=32, height=32)
         mark.pack(side="left")
         mark.pack_propagate(False)
-        tk.Label(
-            mark, text="JT", bg=ACCENT, fg="#FFFFFF",
-            font=(FONT_SEMIBOLD, 11),
-        ).place(relx=0.5, rely=0.5, anchor="center")
+        try:
+            logo = tk.PhotoImage(file=str(APP_ICON_PNG))
+            # Integer subsample only (ceil, so the result never exceeds the
+            # 32px header tile); a tiny source icon is shown as-is.
+            factor = max(1, (logo.width() + 31) // 32)
+            self._brand_icon = logo.subsample(factor, factor)  # keep a reference
+            tk.Label(mark, image=self._brand_icon, bg=SURFACE, bd=0).place(
+                relx=0.5, rely=0.5, anchor="center")
+        except tk.TclError:
+            # No icon file (e.g. an installed copy that lost assets/):
+            # fall back to the initials tile so the header still has a mark.
+            tk.Label(
+                mark, text="JT", bg=ACCENT, fg="#FFFFFF",
+                font=(FONT_SEMIBOLD, 11),
+            ).place(relx=0.5, rely=0.5, anchor="center")
 
         left = tk.Frame(nav, bg=SURFACE)
         left.pack(side="left", padx=(12, 0))
@@ -143,6 +154,13 @@ class JobTrackerApp(ttk.Frame):
         self.root.option_add("*Listbox.highlightThickness", 1)
         self.root.option_add("*Listbox.font", (FONT_FAMILY, 9))
 
+        # Text selection follows the brand tint instead of the OS default
+        # blue, keeping dark text readable on the light selection fill.
+        for pattern in ("*Entry.selectBackground", "*Text.selectBackground"):
+            self.root.option_add(pattern, ACCENT_SOFT)
+        for pattern in ("*Entry.selectForeground", "*Text.selectForeground"):
+            self.root.option_add(pattern, TEXT)
+
         style.configure(".", background=BG, foreground=TEXT, fieldbackground=SURFACE, bordercolor=BORDER,
                         font=(FONT_FAMILY, 9))
         style.configure("TFrame", background=BG)
@@ -162,6 +180,10 @@ class JobTrackerApp(ttk.Frame):
         style.configure("TEntry", padding=(8, 5), relief="flat", borderwidth=1,
                         fieldbackground=SURFACE, bordercolor=BORDER_STRONG,
                         font=(FONT_FAMILY, 9))
+        style.map("TEntry",
+                  bordercolor=[("focus", ACCENT), ("hover", BORDER_STRONG)],
+                  lightcolor=[("focus", ACCENT)],
+                  darkcolor=[("focus", ACCENT)])
         style.configure("TCombobox", padding=(8, 5), relief="solid", borderwidth=1,
                         fieldbackground=SURFACE, background=SURFACE,
                         bordercolor=BORDER_STRONG, arrowcolor=TEXT,
@@ -171,11 +193,26 @@ class JobTrackerApp(ttk.Frame):
                   background=[("readonly", SURFACE), ("active", SURFACE_HOVER)],
                   bordercolor=[("active", BORDER_STRONG), ("focus", ACCENT)])
 
+        # Radio/check controls (import dialogs): Fluent's accent indicator on
+        # the white card, with a quiet hover state instead of clam's beige.
+        for element in ("TRadiobutton", "TCheckbutton"):
+            style.configure(element, background=SURFACE, foreground=TEXT,
+                            font=(FONT_FAMILY, 9), padding=(0, 4),
+                            indicatorcolor=SURFACE,
+                            upperbordercolor=BORDER_STRONG,
+                            lowerbordercolor=BORDER_STRONG)
+            style.map(element,
+                      background=[("active", SURFACE)],
+                      foreground=[("disabled", "#A19F9D")],
+                      indicatorcolor=[("selected", "pressed", ACCENT_PRESSED),
+                                      ("selected", "active", ACCENT_HOVER),
+                                      ("selected", ACCENT)])
+
         # Secondary button: white fill, 1px stroke, subtle hover/pressed fills.
         # (clam only draws the stroke reliably with relief="solid".)
         style.configure("TButton", padding=(14, 6), relief="solid", background=SURFACE,
                         foreground=TEXT, borderwidth=1, bordercolor=BORDER_STRONG,
-                        focuscolor=SURFACE, font=(FONT_FAMILY, 9))
+                        focuscolor=ACCENT, font=(FONT_FAMILY, 9))
         style.map("TButton",
                   background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
                               ("disabled", SURFACE_HOVER)],
@@ -185,7 +222,7 @@ class JobTrackerApp(ttk.Frame):
         # Primary (accent) button: solid brand fill, white semibold label.
         style.configure("Accent.TButton", padding=(14, 6), relief="solid", background=ACCENT,
                         foreground="#FFFFFF", borderwidth=1, bordercolor=ACCENT,
-                        focuscolor=ACCENT, font=(FONT_SEMIBOLD, 9))
+                        focuscolor="#FFFFFF", font=(FONT_SEMIBOLD, 9))
         style.map("Accent.TButton",
                   background=[("pressed", ACCENT_PRESSED), ("active", ACCENT_HOVER),
                               ("disabled", SURFACE_PRESSED)],
@@ -196,7 +233,7 @@ class JobTrackerApp(ttk.Frame):
         # Subtle ("ghost") button: no stroke; the hover/pressed fill appears
         # on interaction. Used for lower-emphasis actions.
         style.configure("Ghost.TButton", padding=(14, 6), relief="flat", background=SURFACE,
-                        foreground=TEXT, borderwidth=0, focuscolor=SURFACE,
+                        foreground=TEXT, borderwidth=0, focuscolor=ACCENT,
                         font=(FONT_FAMILY, 9))
         style.map("Ghost.TButton",
                   background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
@@ -211,7 +248,7 @@ class JobTrackerApp(ttk.Frame):
         # with its neighbours.
         style.configure("Icon.TButton", padding=(8, 2), relief="solid", background=SURFACE,
                         foreground=TEXT, borderwidth=1, bordercolor=BORDER_STRONG,
-                        focuscolor=SURFACE, font=("Segoe UI Symbol", 12))
+                        focuscolor=ACCENT, font=("Segoe UI Symbol", 12))
         style.map("Icon.TButton",
                   background=[("pressed", SURFACE_PRESSED), ("active", SURFACE_HOVER),
                               ("disabled", SURFACE_HOVER)],
@@ -262,6 +299,9 @@ class JobTrackerApp(ttk.Frame):
             activebackground=SURFACE_HOVER, activeforeground=TEXT,
             relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
             font=self._nav_font,
+            # Fluent focus rectangle: hidden until the button takes focus.
+            highlightthickness=2, highlightbackground=SURFACE,
+            highlightcolor=ACCENT, takefocus=True,
         )
         btn.bind("<Enter>", lambda e, b=btn: self._on_nav_hover(b, True))
         btn.bind("<Leave>", lambda e, b=btn: self._on_nav_hover(b, False))

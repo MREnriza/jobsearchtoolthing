@@ -584,6 +584,36 @@ class JobTrackerTab(ttk.Frame):
 
     def _build_ui(self):
         self._hint_font = tkfont.Font(family=FONT_FAMILY, size=8)  # kept for the table hint below
+        self._title_font = tkfont.Font(family=FONT_SEMIBOLD, size=14)
+        self._body_font = tkfont.Font(family=FONT_FAMILY, size=9)
+
+        # ---- Page header: Fluent title/subtitle on the left, commands right.
+        header = tk.Frame(self, bg=BG)
+        header.pack(fill="x", pady=(0, 10))
+        title_block = tk.Frame(header, bg=BG)
+        title_block.pack(side="left")
+        tk.Label(
+            title_block, text="Job Tracking", font=self._title_font, bg=BG, fg=TEXT,
+        ).pack(anchor="w")
+        tk.Label(
+            title_block,
+            text="Add applications and manage the ones you have already tracked.",
+            font=self._body_font, bg=BG, fg=MUTED,
+        ).pack(anchor="w", pady=(2, 0))
+
+        # Undo/redo live in the header, like a Fluent command bar. They start
+        # disabled and are enabled by _update_undo_redo_buttons() as the
+        # history stacks change (Ctrl+Z / Ctrl+Y do the same).
+        header_actions = tk.Frame(header, bg=BG)
+        header_actions.pack(side="right")
+        self._undo_button = ttk.Button(
+            header_actions, text="\u21a9  Undo", command=self.undo,
+            style="Ghost.TButton", state="disabled")
+        self._undo_button.pack(side="left")
+        self._redo_button = ttk.Button(
+            header_actions, text="\u21aa  Redo", command=self.redo,
+            style="Ghost.TButton", state="disabled")
+        self._redo_button.pack(side="left", padx=(8, 0))
 
         # ---- Add panel
         add = self._card(self, "Add a new application")
@@ -667,20 +697,6 @@ class JobTrackerTab(ttk.Frame):
                  "(double-clicking Status opens its drop-down at once). "
                  "Ctrl+Z undoes, Ctrl+Y redoes. Click a column header to sort.",
         ).pack(anchor="w", pady=(12, 4))
-
-        # Undo/redo with arrow icons, directly above the table. They start
-        # disabled and are enabled/disabled by _update_undo_redo_buttons()
-        # as the history stacks change (Ctrl+Z / Ctrl+Y do the same).
-        toolbar = ttk.Frame(self)
-        toolbar.pack(fill="x", pady=(0, 8))
-        self._undo_button = ttk.Button(
-            toolbar, text="\u21a9  Undo", command=self.undo,
-            style="Ghost.TButton", state="disabled")
-        self._undo_button.pack(side="left")
-        self._redo_button = ttk.Button(
-            toolbar, text="\u21aa  Redo", command=self.redo,
-            style="Ghost.TButton", state="disabled")
-        self._redo_button.pack(side="left", padx=(8, 0))
 
         frame = tk.Frame(
             self, bg=SURFACE, relief="flat", bd=0,

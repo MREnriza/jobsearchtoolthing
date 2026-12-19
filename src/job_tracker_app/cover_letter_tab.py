@@ -478,22 +478,25 @@ class CoverLetterTab(ttk.Frame):
         )
         self.status_label.pack(fill="x")
 
-        # Yellow proofread disclaimer, shown only with the "Created: ..."
+        # Fluent warning InfoBar, shown only with the "Created: ..."
         # success message (see _set_status/disclaimer), packed above the
         # status text but below this card's header row (see
-        # _set_disclaimer_visible). Pale-yellow fill with dark text keeps
-        # it clearly yellow but still readable.
+        # _set_disclaimer_visible). The warning-yellow fill with its amber
+        # hairline keeps it clearly yellow but still readable.
         self.disclaimer_label = tk.Label(
             status_body,
             text="\u26a0 Disclaimer: please proofread and edit the output and ensure information is correct before sending.",
             font=self._label_font,
-            bg="#FFF2CC",
-            fg=TEXT,
+            bg="#FFF4CE",
+            fg="#5C4700",
             anchor="w",
             justify="left",
             wraplength=760,
             padx=10,
             pady=6,
+            highlightthickness=1,
+            highlightbackground="#F2D98D",
+            highlightcolor="#F2D98D",
         )
 
     def _on_inner_configure(self, event):

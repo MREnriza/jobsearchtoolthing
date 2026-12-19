@@ -8,7 +8,7 @@ retyping a long URL/error would be error-prone).
 import tkinter as tk
 from tkinter import ttk
 
-from .app_core import DANGER, FONT_FAMILY, FONT_SEMIBOLD, SURFACE, TEXT
+from .app_core import BORDER, DANGER, FONT_FAMILY, FONT_SEMIBOLD, SURFACE, TEXT
 
 
 def show_error(title, message, parent=None):
@@ -40,21 +40,31 @@ def show_error(title, message, parent=None):
     if parent is not None:
         dialog.transient(parent)
 
-    body = tk.Frame(dialog, bg=SURFACE, padx=20, pady=16)
+    # Fluent dialog surface: white layer, 24px content padding, a red error
+    # glyph beside the message, a hairline divider, then the command row.
+    body = tk.Frame(dialog, bg=SURFACE, padx=24, pady=20)
     body.pack(fill="both", expand=True)
 
-    tk.Label(
-        body, text="\u2715", bg=DANGER, fg="#FFFFFF",
-        font=(FONT_SEMIBOLD, 14), width=2, height=1,
-    ).pack(side="left", anchor="n", padx=(0, 12))
+    message_row = tk.Frame(body, bg=SURFACE)
+    message_row.pack(fill="x")
+
+    # Filled red circle with a white "!" (a Canvas, because a Tk label has
+    # no rounded icon shape).
+    icon = tk.Canvas(message_row, width=20, height=20, bg=SURFACE,
+                    highlightthickness=0, bd=0)
+    icon.create_oval(1, 1, 19, 19, fill=DANGER, outline="")
+    icon.create_text(10, 10, text="!", fill="#FFFFFF", font=(FONT_SEMIBOLD, 10))
+    icon.pack(side="left", anchor="n", padx=(0, 12))
 
     tk.Label(
-        body, text=text, bg=SURFACE, fg=TEXT, justify="left", anchor="w",
-        font=(FONT_FAMILY, 9), wraplength=520,
+        message_row, text=text, bg=SURFACE, fg=TEXT, justify="left", anchor="w",
+        font=(FONT_FAMILY, 10), wraplength=520,
     ).pack(side="left", fill="x", expand=True)
 
-    buttons = ttk.Frame(body)
-    buttons.pack(fill="x", pady=(16, 0))
+    tk.Frame(body, bg=BORDER, height=1).pack(fill="x", pady=(18, 14))
+
+    buttons = tk.Frame(body, bg=SURFACE)
+    buttons.pack(fill="x")
 
     def close():
         try:
@@ -103,8 +113,14 @@ def show_error(title, message, parent=None):
         dialog.grab_set()
     except tk.TclError:
         pass
-    ok_button.focus_set()
-    dialog.wait_window()
+    try:
+        ok_button.focus_set()
+    except tk.TclError:
+        pass
+    try:
+        dialog.wait_window()
+    except tk.TclError:
+        pass  # already dismissed
     if parent_had_grab:
         try:
             parent.grab_set()
