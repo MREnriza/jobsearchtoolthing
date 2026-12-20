@@ -126,6 +126,13 @@ class CompaniesCsvTests(unittest.TestCase):
     def test_missing_file_is_empty(self):
         self.assertEqual(c.read_companies(Path(tempfile.mkdtemp()) / "nope.csv"), [])
 
+    def test_shipped_companies_csv_includes_cities(self):
+        rows = c.read_companies(c.ASSETS_DIR / c.COMPANIES_CSV_NAME)
+        self.assertGreater(len(rows), 3000)
+        self.assertTrue(c.company_city_options(rows))
+        # At least one company has several offices ("A;B" in its City cell).
+        self.assertTrue(any(len(c.company_cities(row)) > 1 for row in rows))
+
     def test_write_round_trip_and_formula_guard(self):
         path = Path(tempfile.mkdtemp(prefix="jt_core_test_")) / "cos.csv"
         c.write_companies(path, [

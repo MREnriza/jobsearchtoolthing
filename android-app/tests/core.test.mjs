@@ -78,6 +78,10 @@ test("readCompaniesText with shipped CSV", () => {
   const sectors = new Set(rows.map((r) => r.sector));
   assert.ok(sectors.size >= 10, `sectors=${sectors.size}`);
   assert.ok(rows.every((r) => r.company));
+  // The shipped index includes City data (several offices separated by ';').
+  assert.ok(rows.some((r) => r.city), "shipped CSV should include City data");
+  assert.ok(JT.companyCityOptions(rows).length > 0);
+  assert.ok(rows.some((r) => JT.companyCities(r).length > 1));
 });
 
 test("companiesToCsv round trip and mergeCompanies add/replace", () => {

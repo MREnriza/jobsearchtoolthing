@@ -128,7 +128,8 @@ the next successful change, so don't quit before one succeeds.
 
 Browse the companies CSV: the shipped
 `assets/NL_tech_foodtech_fintech_career_pages.csv`
-(**3465 companies in 12 sectors**) or your own imported list. Companies
+(**3471 companies in 12 sectors**, including their city or cities) or
+your own imported list. Companies
 are grouped into collapsible sector accordions with a live count in
 the status line. Each card shows the company name, its IND-sponsor
 entity, its KVK number (`—` when blank) and, when the CSV has a City
