@@ -114,8 +114,16 @@
       </div>
       <input id="companies-import-input" type="file" accept=".csv,text/csv,text/plain" hidden>
       <label>Search companies
-        <input id="company-search" type="search" placeholder="Name, sector, IND entity or KVK…">
+        <input id="company-search" type="search" placeholder="Name, sector, IND entity, KVK or city…">
       </label>
+      <details id="company-city-filter" class="city-filter">
+        <summary>Filter by city <span id="company-city-count" class="count"></span></summary>
+        <div class="city-filter-body">
+          <input id="company-city-search" type="search" placeholder="Search cities…">
+          <div id="company-city-list" class="city-filter-list"></div>
+          <button id="company-city-clear" class="btn small" type="button">Clear cities</button>
+        </div>
+      </details>
       <p id="companies-status" class="muted">Loading companies…</p>
       <p id="companies-error" class="error-text" hidden></p>
       <div id="companies-list"></div>

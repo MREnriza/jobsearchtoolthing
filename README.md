@@ -131,14 +131,17 @@ Browse the companies CSV: the shipped
 (**3465 companies in 12 sectors**) or your own imported list. Companies
 are grouped into collapsible sector accordions with a live count in
 the status line. Each card shows the company name, its IND-sponsor
-entity, and its KVK number (`—` when blank). **Clicking a card opens a
+entity, its KVK number (`—` when blank) and, when the CSV has a City
+column, the city or cities it is located in. **Clicking a card opens a
 Google search for `"<company> NL careers"`** in a new browser tab — the
 CSV holds no URLs.
 
 Both platforms have live search across company name, sector, IND
-entity and KVK. On desktop, large result sets show the matching sector
-headers with counts (expand one to browse) so typing stays fast even
-with a multi-thousand-company list.
+entity, KVK and city. On desktop, **Filter by city** opens a searchable
+multi-select list of every city found in the loaded CSV; companies with
+several offices match when any of their cities is checked. Large result
+sets show the matching sector headers with counts (expand one to browse)
+so typing stays fast even with a multi-thousand-company list.
 
 - **Import CSV** reads a companies CSV (same tolerant parser as the
   jobs import: header aliases, comma/semicolon/tab/pipe delimiters,
@@ -461,9 +464,12 @@ Full instructions: [`android-app/README.md`](android-app/README.md#build-the-apk
   or edit `user_data/companies.csv` directly on desktop (**Reveal in
   Explorer** opens it). The shipped default stays in
   `assets/NL_tech_foodtech_fintech_career_pages.csv`; keep the header
-  row (`Company`, `Sector`, `Entity in IND sponsor list`, `KVK` columns,
-  common aliases recognised) and click **Reload CSV** on desktop, then
-  re-copy it to `android-app/www/assets/companies.csv` for Android. An
+  row (`Company`, `Sector`, `Entity in IND sponsor list`, `KVK` and
+  optional `City` columns, common aliases recognised) and click
+  **Reload CSV** on desktop, then re-copy it to
+  `android-app/www/assets/companies.csv` for Android. A company with
+  several offices can list them in one City cell separated by
+  semicolons (`Nijverdal;Zwolle`). An
   imported list shadows the bundled one until the user copy is deleted
   (desktop) or app storage is cleared (Android).
 - **Prompt / template:** edit `assets/cover letter prompt.txt` and

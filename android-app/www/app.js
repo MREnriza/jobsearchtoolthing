@@ -475,6 +475,50 @@ let companies = [];
 let companiesError = null;
 let companiesImported = false;
 const openSectors = new Set();
+const cityFilter = new Set(); // folded city keys checked in the city filter
+
+function updateCityFilterSummary() {
+  const n = cityFilter.size;
+  el("company-city-count").textContent = n ? `(${n} selected)` : "";
+}
+// Drop checked cities that are no longer in the list (e.g. after an import)
+// so the filter can never hide every company by accident.
+function syncCityFilter() {
+  const valid = new Set(JT.companyCityOptions(companies).map(([key]) => key));
+  for (const key of [...cityFilter]) if (!valid.has(key)) cityFilter.delete(key);
+  updateCityFilterSummary();
+  renderCityFilter();
+}
+function renderCityFilter() {
+  const details = el("company-city-filter");
+  const wrap = el("company-city-list");
+  wrap.textContent = "";
+  if (!details.open) return; // the 600-city checklist is built only when opened
+  const needle = JT.foldLoose(el("company-city-search").value);
+  for (const [key, name] of JT.companyCityOptions(companies)) {
+    if (needle && !JT.foldLoose(name).includes(needle)) continue;
+    const label = h("label", "city-option");
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = cityFilter.has(key);
+    box.addEventListener("change", () => {
+      if (box.checked) cityFilter.add(key); else cityFilter.delete(key);
+      updateCityFilterSummary();
+      renderCompanies();
+    });
+    label.append(box, document.createTextNode(name));
+    wrap.appendChild(label);
+  }
+  if (!wrap.children.length) wrap.appendChild(h("p", "muted", "No cities match."));
+}
+el("company-city-filter").addEventListener("toggle", renderCityFilter);
+el("company-city-search").addEventListener("input", renderCityFilter);
+el("company-city-clear").addEventListener("click", () => {
+  cityFilter.clear();
+  updateCityFilterSummary();
+  renderCityFilter();
+  renderCompanies();
+});
 
 async function loadCompanies() {
   // An imported list is stored on-device and shadows the bundled asset,
@@ -483,6 +527,7 @@ async function loadCompanies() {
   if (Array.isArray(saved)) {
     companies = JT.mergeCompanies([], saved, "replace").rows;
     companiesImported = true;
+    syncCityFilter();
     renderCompanies();
     return;
   }
@@ -491,6 +536,7 @@ async function loadCompanies() {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     const text = await resp.text();
     companies = JT.readCompaniesText(text);
+    syncCityFilter();
     renderCompanies();
   } catch (err) {
     companiesError = `Could not load the companies list: ${err.message}`;
@@ -512,9 +558,11 @@ function sectorGroups() {
   const groups = new Map();
   for (const c of companies) {
     if (q) {
-      const hay = JT.foldLoose(`${c.company} ${c.sector} ${c.entity} ${c.kvk}`);
+      const hay = JT.foldLoose(`${c.company} ${c.sector} ${c.entity} ${c.kvk} ${c.city || ""}`);
       if (!hay.includes(q)) continue;
     }
+    if (cityFilter.size &&
+        !JT.companyCities(c).some((city) => cityFilter.has(JT.foldLoose(city)))) continue;
     if (!groups.has(c.sector)) groups.set(c.sector, []);
     groups.get(c.sector).push(c);
   }
@@ -524,7 +572,7 @@ function renderCompanies() {
   const wrap = el("companies-list");
   wrap.textContent = "";
   const groups = sectorGroups();
-  const searching = !!el("company-search").value.trim();
+  const searching = !!el("company-search").value.trim() || cityFilter.size > 0;
   const total = companies.length;
   const shown = [...groups.values()].reduce((n, rows) => n + rows.length, 0);
   el("companies-status").textContent = total
@@ -552,6 +600,8 @@ function renderCompanies() {
         const sub = [];
         if (c.entity) sub.push(c.entity);
         sub.push(c.kvk ? `KVK ${c.kvk}` : "KVK —");
+        const cities = JT.companyCities(c);
+        if (cities.length) sub.push(`City: ${cities.join(", ")}`);
         card.appendChild(h("span", "sub", sub.join(" · ")));
         card.addEventListener("click", () => {
           window.open(`https://www.google.com/search?q=${encodeURIComponent(c.company + " NL careers")}`, "_blank", "noopener");
@@ -612,6 +662,7 @@ el("companies-import-add").addEventListener("click", () => {
   if (merged.added) {
     companies = merged.rows;
     saveCompanies();
+    syncCityFilter();
     renderCompanies();
     toast(`Imported ${merged.added} new compan${merged.added === 1 ? "y" : "ies"}${merged.skipped ? `, skipped ${merged.skipped} already present` : ""}.`);
   } else {
@@ -629,6 +680,7 @@ el("companies-import-replace").addEventListener("click", async () => {
   }
   companies = JT.mergeCompanies(companies, pendingCompaniesImport, "replace").rows;
   saveCompanies();
+  syncCityFilter();
   renderCompanies();
   toast(`Replaced with ${companies.length} compan${companies.length === 1 ? "y" : "ies"}.`);
   closeCompaniesImportDialog();

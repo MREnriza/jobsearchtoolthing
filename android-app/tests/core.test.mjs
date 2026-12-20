@@ -82,27 +82,44 @@ test("readCompaniesText with shipped CSV", () => {
 
 test("companiesToCsv round trip and mergeCompanies add/replace", () => {
   const csv = JT.companiesToCsv([
-    { company: "Acme, Inc", sector: "Tech", entity: "Acme B.V.", kvk: "123" },
-    { company: "=Formula", sector: "", entity: "", kvk: "" },
+    { company: "Acme, Inc", sector: "Tech", entity: "Acme B.V.", kvk: "123", city: "Nijverdal; Zwolle" },
+    { company: "=Formula", sector: "", entity: "", kvk: "", city: "" },
   ]);
-  assert.ok(csv.startsWith("Company,Sector,Entity in IND sponsor list,KVK\r\n"));
+  assert.ok(csv.startsWith("Company,Sector,Entity in IND sponsor list,KVK,City\r\n"));
   assert.ok(csv.includes('"Acme, Inc"'));
   assert.ok(csv.includes("'=Formula"));
   const back = JT.readCompaniesText(csv);
   assert.equal(back[0].company, "Acme, Inc");
+  assert.equal(back[0].city, "Nijverdal; Zwolle");
   assert.equal(back[1].sector, "Other");
 
-  const existing = [{ company: "Acme", sector: "Tech", entity: "", kvk: "1" }];
+  const existing = [{ company: "Acme", sector: "Tech", entity: "", kvk: "1", city: "Utrecht" }];
   const imported = [
-    { company: "ACME", sector: "Other", entity: "", kvk: "9" },
-    { company: "Café", sector: "Food", entity: "", kvk: "" },
-    { company: "cafe", sector: "Food", entity: "", kvk: "" },
+    { company: "ACME", sector: "Other", entity: "", kvk: "9", city: "Delft" },
+    { company: "Café", sector: "Food", entity: "", kvk: "", city: " Zwolle ; Nijverdal;zwolle " },
+    { company: "cafe", sector: "Food", entity: "", kvk: "", city: "" },
   ];
   const merged = JT.mergeCompanies(existing, imported, "add");
   assert.deepEqual(merged.rows.map((r) => r.company), ["Acme", "Café"]);
   assert.equal(merged.added, 1);
   assert.equal(merged.skipped, 1);
+  assert.equal(merged.rows[0].city, "Utrecht");
+  assert.equal(merged.rows[1].city, "Zwolle;Nijverdal");
   assert.deepEqual(JT.mergeCompanies(existing, imported, "replace").rows.map((r) => r.company), ["ACME", "Café"]);
+});
+
+test("companyCities splits semicolon offices and options are unique and sorted", () => {
+  const rows = [
+    { company: "A", city: "Nijverdal; Zwolle" },
+    { company: "B", city: "Amsterdam" },
+    { company: "C", city: "zwolle" },
+    { company: "D", city: "" },
+  ];
+  assert.deepEqual(JT.companyCities(rows[0]), ["Nijverdal", "Zwolle"]);
+  assert.deepEqual(JT.companyCities(rows[3]), []);
+  assert.deepEqual(JT.companyCityOptions(rows), [
+    ["amsterdam", "Amsterdam"], ["nijverdal", "Nijverdal"], ["zwolle", "Zwolle"],
+  ]);
 });
 
 test("user details validation mirrors desktop rules", () => {

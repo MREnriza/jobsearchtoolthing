@@ -103,9 +103,25 @@ class CompaniesCsvTests(unittest.TestCase):
         path.write_text("Company,Sector,KVK\nAcme,Tech,123\n,Tech,9\nGlobex,,456\n", encoding="utf-8")
         rows = c.read_companies(path)
         self.assertEqual(rows, [
-            {"company": "Acme", "sector": "Tech", "entity": "", "kvk": "123"},
-            {"company": "Globex", "sector": "Other", "entity": "", "kvk": "456"},
+            {"company": "Acme", "sector": "Tech", "entity": "", "kvk": "123", "city": ""},
+            {"company": "Globex", "sector": "Other", "entity": "", "kvk": "456", "city": ""},
         ])
+
+    def test_city_column_and_semicolon_separated_offices(self):
+        path = Path(tempfile.mkdtemp(prefix="jt_core_test_")) / "cos.csv"
+        path.write_text(
+            'Company,Sector,KVK,City\n'
+            'Acme,Tech,1,"Nijverdal; Zwolle"\n'
+            'Globex,Tech,2,Amsterdam\n'
+            'Initech,Tech,3,\n',
+            encoding="utf-8")
+        rows = c.read_companies(path)
+        self.assertEqual(rows[0]["city"], "Nijverdal; Zwolle")
+        self.assertEqual(c.company_cities(rows[0]), ["Nijverdal", "Zwolle"])
+        self.assertEqual(c.company_cities(rows[2]), [])
+        self.assertEqual(
+            c.company_city_options(rows),
+            [("amsterdam", "Amsterdam"), ("nijverdal", "Nijverdal"), ("zwolle", "Zwolle")])
 
     def test_missing_file_is_empty(self):
         self.assertEqual(c.read_companies(Path(tempfile.mkdtemp()) / "nope.csv"), [])
@@ -113,26 +129,35 @@ class CompaniesCsvTests(unittest.TestCase):
     def test_write_round_trip_and_formula_guard(self):
         path = Path(tempfile.mkdtemp(prefix="jt_core_test_")) / "cos.csv"
         c.write_companies(path, [
-            {"company": "=Acme", "sector": "Tech", "entity": "Acme B.V.", "kvk": "123"},
-            {"company": "Café", "sector": "", "entity": "", "kvk": ""},
+            {"company": "=Acme", "sector": "Tech", "entity": "Acme B.V.", "kvk": "123",
+             "city": "Nijverdal;Zwolle"},
+            {"company": "Café", "sector": "", "entity": "", "kvk": "", "city": ""},
         ])
         raw = path.read_bytes().decode("utf-8-sig")
         self.assertIn("'=Acme", raw)
+        self.assertIn("City", raw.splitlines()[0])
         rows = c.read_companies(path)
         self.assertEqual(rows[0], {"company": "'=Acme", "sector": "Tech",
-                                   "entity": "Acme B.V.", "kvk": "123"})
+                                   "entity": "Acme B.V.", "kvk": "123",
+                                   "city": "Nijverdal;Zwolle"})
         self.assertEqual(rows[1]["sector"], "Other")
 
     def test_merge_companies_add_skips_by_name_and_replace_uses_import(self):
-        existing = [{"company": "Acme", "sector": "Tech", "entity": "", "kvk": "1"}]
+        existing = [{"company": "Acme", "sector": "Tech", "entity": "", "kvk": "1",
+                     "city": "Utrecht"}]
         imported = [
-            {"company": "ACME", "sector": "Other", "entity": "", "kvk": "9"},
-            {"company": "Café", "sector": "Food", "entity": "", "kvk": ""},
-            {"company": "cafe", "sector": "Food", "entity": "", "kvk": ""},
+            {"company": "ACME", "sector": "Other", "entity": "", "kvk": "9", "city": "Delft"},
+            {"company": "Café", "sector": "Food", "entity": "", "kvk": "",
+             "city": " Zwolle ; Nijverdal;zwolle "},
+            {"company": "cafe", "sector": "Food", "entity": "", "kvk": "", "city": ""},
         ]
         merged = c.merge_companies(existing, imported, "add")
         self.assertEqual([r["company"] for r in merged["rows"]], ["Acme", "Café"])
         self.assertEqual((merged["added"], merged["skipped"]), (1, 1))
+        # Duplicates keep the existing row (and its city).
+        self.assertEqual(merged["rows"][0]["city"], "Utrecht")
+        # City lists are trimmed and de-duplicated, keeping the semicolons.
+        self.assertEqual(merged["rows"][1]["city"], "Zwolle;Nijverdal")
         replaced = c.merge_companies(existing, imported, "replace")
         self.assertEqual([r["company"] for r in replaced["rows"]], ["ACME", "Café"])
 

@@ -27,7 +27,7 @@
     ["status", "Status"], ["date", "Date Applied"],
   ];
   const HEADERS = COLUMNS.map((c) => c[1]);
-  const COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK"];
+  const COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK", "City"];
   const DEFAULT_STATUSES = ["Applied", "Interviewing", "Offer", "Accepted", "Rejected", "Withdrawn"];
   const STATUS_COLORS = {
     Applied: ["#EAF1FB", "#14406B"],
@@ -182,6 +182,7 @@
     sector: new Set(["sector", "category", "industry"]),
     entity: new Set(["entityinindsponsorlist", "indsponsor", "entityinindsponsor", "sponsor", "indsponsorlist"]),
     kvk: new Set(["kvk", "kvknumber", "kvknummer", "coc", "chamberofcommerce"]),
+    city: new Set(["city", "cities", "town", "place", "location", "headquarters", "hq"]),
   };
   function normHeader(name) { return String(name || "").toLowerCase().replace(/[^\p{L}\p{N}]/gu, ""); }
 
@@ -313,9 +314,28 @@
     for (const line of table.rows) {
       const company = cell(line, "company");
       if (!company) continue;
-      out.push({ company, sector: cell(line, "sector") || "Other", entity: cell(line, "entity"), kvk: cell(line, "kvk") });
+      out.push({
+        company, sector: cell(line, "sector") || "Other",
+        entity: cell(line, "entity"), kvk: cell(line, "kvk"), city: cell(line, "city"),
+      });
     }
     return out;
+  }
+
+  function companyCities(row) {
+    const text = String((row && row.city) || "");
+    return text.split(";").map((part) => part.trim()).filter(Boolean);
+  }
+
+  function companyCityOptions(rows) {
+    const seen = new Map();
+    for (const row of rows || []) {
+      for (const city of companyCities(row)) {
+        const key = foldLoose(city);
+        if (!seen.has(key)) seen.set(key, city);
+      }
+    }
+    return [...seen.entries()].sort((a, b) => (foldLoose(a[1]) < foldLoose(b[1]) ? -1 : foldLoose(a[1]) > foldLoose(b[1]) ? 1 : 0));
   }
 
   function companiesToCsv(rows) {
@@ -323,12 +343,25 @@
     for (const r of rows || []) {
       lines.push([
         csvEscape(r.company || ""), csvEscape(r.sector || ""),
-        csvEscape(r.entity || ""), csvEscape(r.kvk || ""),
+        csvEscape(r.entity || ""), csvEscape(r.kvk || ""), csvEscape(r.city || ""),
       ].join(","));
     }
     return lines.join("\r\n") + "\r\n";
   }
   function companyKey(name) { return foldLoose(name); }
+  function cleanCityCell(value) {
+    const seen = new Set();
+    const cities = [];
+    for (const part of String(value || "").split(";")) {
+      const city = part.split(/\s+/).filter(Boolean).join(" ");
+      if (!city) continue;
+      const key = foldLoose(city);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      cities.push(city);
+    }
+    return cities.join(";");
+  }
   function cleanCompanyRows(rows) {
     const seen = new Set();
     const out = [];
@@ -343,6 +376,7 @@
         sector: String((r && r.sector) || "").trim() || "Other",
         entity: String((r && r.entity) || "").trim(),
         kvk: String((r && r.kvk) || "").trim(),
+        city: cleanCityCell(r && r.city),
       });
     }
     return out;
@@ -1037,7 +1071,7 @@
     statusTagName,
     parseCsvRows, decodeTextBytes, readApplicationsText, readCompaniesText,
     csvSafeCell, applicationsToCsv, dedupeKey, mergeImported,
-    companiesToCsv, mergeCompanies,
+    companiesToCsv, mergeCompanies, companyCities, companyCityOptions,
     normalizeUserDetails, validateUserDetails, normalizeIntroProfile, validateIntroProfile,
     isValidUrl, isLoopbackHost, looksLikeClosedPosting,
     htmlToTextAndLinks, employerLinkCandidates, workdayCxsUrl, workdayTextFromJson,

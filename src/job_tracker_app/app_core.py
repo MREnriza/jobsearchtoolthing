@@ -102,7 +102,7 @@ COMPANIES_CSV_NAME = "NL_tech_foodtech_fintech_career_pages.csv"
 # read-only bundled CSV in assets/, so imports and edits survive in the
 # frozen exe (whose assets/ lives in a temporary PyInstaller folder).
 USER_COMPANIES_CSV = USER_DATA_DIR / "companies.csv"
-COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK"]
+COMPANIES_HEADERS = ["Company", "Sector", "Entity in IND sponsor list", "KVK", "City"]
 USER_CV_DIR = USER_DATA_DIR / "userCV"
 COVER_LETTER_DIR = USER_DATA_DIR / "cover letters"
 COVER_PROMPT_FILE = ASSETS_DIR / "cover letter prompt.txt"
@@ -309,6 +309,9 @@ COMPANY_HEADER_ALIASES = {
         "sponsor", "indsponsorlist",
     },
     "kvk": {"kvk", "kvknumber", "kvknummer", "coc", "chamberofcommerce"},
+    # Offices/headquarters can be listed in one cell separated by
+    # semicolons ("Nijverdal;Zwolle"); see company_cities().
+    "city": {"city", "cities", "town", "place", "location", "headquarters", "hq"},
 }
 
 
@@ -333,8 +336,11 @@ def _csv_table(text):
 def read_companies(path):
     """
     Read the companies CSV and return a list of dicts with keys:
-    company, sector, entity, kvk.
+    company, sector, entity, kvk, city.
     Returns [] if the file is missing or empty.
+
+    The City column is optional; a company with several offices keeps
+    them in one cell separated by semicolons (see company_cities).
     """
     path = Path(path)
     if not path.exists():
@@ -376,8 +382,32 @@ def read_companies(path):
             "sector": cell("sector") or "Other",
             "entity": cell("entity"),
             "kvk": cell("kvk"),
+            "city": cell("city"),
         })
     return rows
+
+
+def company_cities(row):
+    """Individual city names from a row's semicolon-separated City cell.
+
+    ``"Nijverdal;Zwolle"`` -> ``["Nijverdal", "Zwolle"]``. Blank parts are
+    dropped, so a missing City column simply yields ``[]``.
+    """
+    text = str((row or {}).get("city") or "")
+    return [part.strip() for part in text.split(";") if part.strip()]
+
+
+def company_city_options(rows):
+    """Sorted ``(folded_key, display_name)`` pairs for every city in rows.
+
+    Cities are de-duplicated ignoring case and accents, keeping the first
+    spelling seen for each. Used by the Companies tab's city filter.
+    """
+    seen = {}
+    for row in rows or []:
+        for city in company_cities(row):
+            seen.setdefault(fold_loose(city), city)
+    return sorted(seen.items(), key=lambda item: fold_loose(item[1]))
 
 
 def active_companies_csv():
@@ -436,6 +466,7 @@ def write_companies(path, rows):
                     _csv_safe_cell(r.get("sector", "")),
                     _csv_safe_cell(r.get("entity", "")),
                     _csv_safe_cell(r.get("kvk", "")),
+                    _csv_safe_cell(r.get("city", "")),
                 ])
         os.replace(tmp, path)
     except Exception:
@@ -448,6 +479,27 @@ def write_companies(path, rows):
 
 def _company_key(name):
     return fold_loose(str(name or ""))
+
+
+def _clean_city_cell(value):
+    """Normalise a City cell: trim parts and drop blanks/duplicates.
+
+    ``" Nijverdal ; Zwolle;nijverdal "`` -> ``"Nijverdal;Zwolle"``. The
+    semicolon separator is kept so a company with several offices stays in
+    one CSV cell.
+    """
+    seen = set()
+    cities = []
+    for part in str(value or "").split(";"):
+        city = " ".join(part.split())
+        if not city:
+            continue
+        key = fold_loose(city)
+        if key in seen:
+            continue
+        seen.add(key)
+        cities.append(city)
+    return ";".join(cities)
 
 
 def _clean_company_rows(rows):
@@ -468,6 +520,7 @@ def _clean_company_rows(rows):
             "sector": sector,
             "entity": str(r.get("entity") or "").strip(),
             "kvk": str(r.get("kvk") or "").strip(),
+            "city": _clean_city_cell(r.get("city")),
         })
     return out
 

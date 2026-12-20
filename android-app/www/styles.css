@@ -222,6 +222,22 @@ label.grow { flex: 1; }
 .company-card .name { font-weight: 600; display: block; }
 .company-card .sub { font-size: 12px; color: var(--muted); display: block; margin-top: 2px; }
 
+/* Companies: city filter (searchable multi-select checklist) */
+.city-filter { margin: 8px 0; }
+.city-filter summary { cursor: pointer; font-weight: 600; }
+.city-filter .count { color: var(--muted); font-weight: 400; }
+.city-filter-body { margin-top: 8px; display: grid; gap: 8px; }
+.city-filter-list {
+  max-height: 240px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  padding: 6px 10px;
+}
+.city-option { display: block; padding: 4px 0; font-size: 14px; }
+.city-option input { margin-right: 6px; }
+
 /* ---------- cover letter ---------- */
 .checklist { list-style: none; margin: 0 0 12px; padding: 0; font-size: 14px; }
 .checklist li { padding: 3px 0; }

@@ -5,16 +5,22 @@ Reads the companies CSV: the shipped
 ``user_data/companies.csv`` once it exists (created by Import CSV or
 Reveal in Explorer, so edits survive in the frozen exe). Companies are
 grouped by sector in collapsible sections of cards (name, IND-sponsor
-entity, KVK). The CSV holds no URLs: clicking a card opens
+entity, KVK, city). The CSV holds no URLs: clicking a card opens
 ``https://www.google.com/search?q=<company> NL careers`` in a new
 browser tab (``webbrowser.open_new_tab``).
+
+A City column is optional; one cell may hold several offices separated
+by semicolons (``Nijverdal;Zwolle``). The **Filter by city** button
+opens a searchable multi-select dialog built from the cities actually
+found in the loaded CSV, and a company matches when any of its cities
+is checked.
 
 ``refresh()`` re-reads and re-renders only when the CSV changed on disk
 (mtime/size signature) or when forced (the Reload CSV button); sector
 cards are built lazily the first time a sector is expanded, so showing
 the tab and switching back to it stay cheap. Live search (debounced)
-filters by company, sector, IND entity and KVK; large result sets stay
-collapsed to keep typing fast.
+filters by company, sector, IND entity, KVK and city; large result sets
+stay collapsed to keep typing fast.
 """
 import subprocess
 import sys
@@ -38,6 +44,8 @@ from .app_core import (
     TEXT,
     active_companies_csv,
     backup_companies_csv,
+    company_cities,
+    company_city_options,
     ensure_user_companies_csv,
     fold_loose,
     merge_companies,
@@ -107,6 +115,168 @@ class CompaniesImportDialog(tk.Toplevel):
         self.destroy()
 
 
+class CityFilterDialog(tk.Toplevel):
+    """Searchable multi-select city filter for the Companies tab.
+
+    Companies often have several offices/headquarters, stored in one City
+    cell separated by semicolons, so a city is matched against every part
+    of that cell rather than the whole string.
+    """
+
+    def __init__(self, parent, city_options, selected_keys):
+        super().__init__(parent)
+        self.title("Filter companies by city")
+        self.configure(bg=BG)
+        self.transient(parent)
+        self.minsize(360, 320)
+        self.geometry("440x560")
+        self.result = None  # set of folded city keys once Apply is pressed
+        self._options = list(city_options)  # [(folded key, display name)]
+        self._vars = {}
+        self._checks = {}
+        self._wheel_funcids = {}
+        self._search_var = tk.StringVar()
+
+        self._build_ui(selected_keys)
+        self._bind_wheel()
+        self.bind("<Escape>", lambda e: self.destroy())
+        self.bind("<Destroy>", self._on_destroy, add="+")
+
+        self.update_idletasks()
+        x = parent.winfo_rootx() + (parent.winfo_width() - self.winfo_width()) // 2
+        y = parent.winfo_rooty() + (parent.winfo_height() - self.winfo_height()) // 3
+        self.geometry(f"+{max(x, 0)}+{max(y, 0)}")
+        try:
+            self.wait_visibility()
+            self.grab_set()
+        except tk.TclError:
+            pass
+        self.search_entry.focus_set()
+
+    def _build_ui(self, selected_keys):
+        self._title_font = tkfont.Font(family=FONT_SEMIBOLD, size=12)
+        body = ttk.Frame(self, padding=(20, 16))
+        body.pack(fill="both", expand=True)
+
+        ttk.Label(body, text="Filter by city", font=self._title_font).pack(anchor="w")
+        ttk.Label(
+            body,
+            text=("Companies with an office in any checked city are shown. "
+                  "A company may list several cities, separated by semicolons."),
+            wraplength=390,
+            justify="left",
+        ).pack(anchor="w", pady=(4, 10))
+
+        search_row = tk.Frame(body, bg=BG)
+        search_row.pack(fill="x")
+        tk.Label(search_row, text="Search", bg=BG, fg=MUTED,
+                 font=(FONT_FAMILY, 9)).pack(side="left", padx=(0, 8))
+        self.search_entry = ttk.Entry(search_row, textvariable=self._search_var)
+        self.search_entry.pack(side="left", fill="x", expand=True)
+        ttk.Button(search_row, text="Clear", style="Ghost.TButton",
+                   command=lambda: self._search_var.set("")).pack(side="left", padx=(8, 0))
+        self._search_var.trace_add("write", lambda *_args: self._apply_search_filter())
+
+        card = tk.Frame(body, bg=SURFACE, highlightthickness=1,
+                        highlightbackground=BORDER, highlightcolor=BORDER)
+        card.pack(fill="both", expand=True, pady=(10, 10))
+
+        self.canvas = tk.Canvas(card, bg=SURFACE, highlightthickness=0, bd=0)
+        vsb = ttk.Scrollbar(card, orient="vertical", command=self.canvas.yview)
+        self.canvas.configure(yscrollcommand=vsb.set)
+        self.canvas.pack(side="left", fill="both", expand=True)
+        vsb.pack(side="right", fill="y")
+
+        inner = tk.Frame(self.canvas, bg=SURFACE)
+        window = self.canvas.create_window((0, 0), window=inner, anchor="nw")
+        inner.bind("<Configure>",
+                   lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
+        self.canvas.bind("<Configure>",
+                         lambda e: self.canvas.itemconfigure(window, width=e.width))
+        inner.grid_columnconfigure(0, weight=1)
+
+        for row_index, (key, name) in enumerate(self._options):
+            var = tk.BooleanVar(value=key in selected_keys)
+            check = ttk.Checkbutton(inner, text=name, variable=var,
+                                    command=self._update_count)
+            check.grid(row=row_index, column=0, sticky="w", padx=10, pady=1)
+            self._vars[key] = var
+            self._checks[key] = check
+
+        footer = tk.Frame(body, bg=BG)
+        footer.pack(fill="x")
+        self._count_var = tk.StringVar()
+        tk.Label(footer, textvariable=self._count_var, bg=BG, fg=MUTED,
+                 font=(FONT_FAMILY, 9)).pack(side="left")
+        ttk.Button(footer, text="Apply", style="Accent.TButton",
+                   command=self._apply).pack(side="right")
+        ttk.Button(footer, text="Cancel", style="Ghost.TButton",
+                   command=self.destroy).pack(side="right", padx=(0, 8))
+        ttk.Button(footer, text="Clear cities", style="Ghost.TButton",
+                   command=self._clear).pack(side="right", padx=(0, 8))
+        self._update_count()
+
+    # ---------------------------------------------------------- wheel
+    def _bind_wheel(self):
+        self._wheel_funcids = {
+            "<MouseWheel>": self.bind_all("<MouseWheel>", self._on_mousewheel, add="+"),
+            "<Button-4>": self.bind_all("<Button-4>", self._on_mousewheel_linux, add="+"),
+            "<Button-5>": self.bind_all("<Button-5>", self._on_mousewheel_linux, add="+"),
+        }
+
+    def _on_destroy(self, event):
+        if event.widget is not self:
+            return
+        for sequence, funcid in self._wheel_funcids.items():
+            try:
+                self._root()._unbind(("bind", "all", sequence), funcid)
+            except Exception:
+                pass
+        self._wheel_funcids = {}
+
+    def _on_mousewheel(self, event):
+        if event.delta == 0:
+            return
+        steps = max(1, int(round(abs(event.delta) / 120)))
+        self.canvas.yview_scroll(-steps if event.delta > 0 else steps, "units")
+
+    def _on_mousewheel_linux(self, event):
+        if event.num == 4:
+            self.canvas.yview_scroll(-3, "units")
+        elif event.num == 5:
+            self.canvas.yview_scroll(3, "units")
+
+    # ---------------------------------------------------------- actions
+    def _apply_search_filter(self):
+        needle = fold_loose(self._search_var.get())
+        for key, name in self._options:
+            check = self._checks[key]
+            if not needle or needle in fold_loose(name):
+                check.grid()
+            else:
+                check.grid_remove()
+
+    def _checked_keys(self):
+        return {key for key, var in self._vars.items() if var.get()}
+
+    def _update_count(self):
+        count = len(self._checked_keys())
+        if count == 0:
+            self._count_var.set("No cities checked — all companies are shown")
+        else:
+            self._count_var.set(
+                f"{count} cit{'y' if count == 1 else 'ies'} checked")
+
+    def _clear(self):
+        for var in self._vars.values():
+            var.set(False)
+        self._update_count()
+
+    def _apply(self):
+        self.result = self._checked_keys()
+        self.destroy()
+
+
 class CompaniesTab(ttk.Frame):
     """Sector accordions of company cards over a scrollable canvas.
 
@@ -124,6 +294,8 @@ class CompaniesTab(ttk.Frame):
         super().__init__(parent, padding=(20, 16))
         self.companies = []
         self._sector_open = {}   # sector -> bool (categories start collapsed)
+        self._city_filter = set()  # folded city keys currently shown
+        self._city_options = []    # [(folded key, display name)] from the CSV
         self._sector_blocks = [] # list of dicts with refs for rebuild
         self._last_cols = None
         self._wheel_bound = False
@@ -197,10 +369,14 @@ class CompaniesTab(ttk.Frame):
         self.search_entry.bind("<Escape>", lambda e: self.search_var.set(""))
         ttk.Button(search_row, text="Clear", style="Ghost.TButton",
                    command=lambda: self.search_var.set("")).pack(side="left", padx=(8, 0))
+        self.city_button = ttk.Button(
+            search_row, text="Filter by city", state="disabled",
+            command=self.open_city_filter)
+        self.city_button.pack(side="left", padx=(8, 0))
 
         tk.Label(
             self,
-            text="Search by company, sector, IND entity or KVK. "
+            text="Search by company, sector, IND entity, KVK or city. "
                  "Click a company to open a Google search for “<company> NL careers” in your browser.",
             bg=BG,
             fg=MUTED,
@@ -290,22 +466,72 @@ class CompaniesTab(ttk.Frame):
         return active_companies_csv()
 
     # ------------------------------------------------------------- search
-    def _is_searching(self):
-        return bool(self.search_var.get().strip())
+    def _is_filtering(self):
+        return bool(self.search_var.get().strip()) or bool(self._city_filter)
 
     def _matching_companies(self):
-        """Companies matching the current search text (all when empty)."""
+        """Companies matching the search text and the checked cities."""
         query = self.search_var.get().strip()
-        if not query:
-            return list(self.companies)
-        needle = fold_loose(query)
+        needle = fold_loose(query) if query else ""
         matches = []
         for row in self.companies:
-            hay = fold_loose(
-                f"{row['company']} {row['sector']} {row['entity']} {row['kvk']}")
-            if needle in hay:
-                matches.append(row)
+            if needle:
+                hay = fold_loose(
+                    f"{row['company']} {row['sector']} {row['entity']} "
+                    f"{row['kvk']} {row.get('city', '')}")
+                if needle not in hay:
+                    continue
+            if self._city_filter and not any(
+                    fold_loose(city) in self._city_filter
+                    for city in company_cities(row)):
+                continue
+            matches.append(row)
         return matches
+
+    def _city_filter_label(self):
+        """Short description of the checked cities for the status/button."""
+        names = [name for key, name in self._city_options if key in self._city_filter]
+        if not names:
+            return "all cities"
+        if len(names) == 1:
+            return names[0]
+        return f"{len(names)} cities"
+
+    def _update_city_button(self):
+        count = len(self._city_filter)
+        if not self._city_options:
+            self.city_button.configure(text="Filter by city", state="disabled")
+            return
+        if count == 0:
+            text = "Filter by city"
+        elif count == 1:
+            name = next((name for key, name in self._city_options
+                         if key in self._city_filter), "")
+            text = f"City: {name}" if len(name) <= 24 else f"City: {name[:23]}…"
+        else:
+            text = f"Cities: {count} selected"
+        self.city_button.configure(text=text, state="normal")
+
+    def open_city_filter(self):
+        """Open the multi-select city picker and apply its result."""
+        if not self._city_options:
+            return
+        # The tab's global wheel handler would also scroll the list behind
+        # the modal dialog, so it is paused while the dialog is open.
+        self._on_mousewheel_unbind_all()
+        try:
+            dialog = CityFilterDialog(self, self._city_options, self._city_filter)
+            self.wait_window(dialog)
+            result = dialog.result
+        finally:
+            self._on_mousewheel_bind_all()
+        if result is None or result == self._city_filter:
+            return
+        self._city_filter = set(result)
+        self._update_city_button()
+        self._update_status()
+        self._render()
+        self.canvas.yview_moveto(0)
 
     def _on_search_changed(self, *_args):
         if self._search_after_id is not None:
@@ -333,14 +559,19 @@ class CompaniesTab(ttk.Frame):
                 self.status_var.set("No companies found in the CSV.")
             return
         query = self.search_var.get().strip()
-        if query:
+        if query or self._city_filter:
             matches = self._matching_companies()
             sectors = len({c["sector"] for c in matches})
             extra = (" · refine to expand"
                      if len(matches) > self.SEARCH_AUTO_EXPAND_LIMIT else "")
+            terms = []
+            if query:
+                terms.append(f"“{query}”")
+            if self._city_filter:
+                terms.append(self._city_filter_label())
             self.status_var.set(
-                f"{len(matches)} of {len(self.companies)} companies match “{query}” "
-                f"· {sectors} sector{'s' if sectors != 1 else ''}{extra}")
+                f"{len(matches)} of {len(self.companies)} companies match "
+                f"{' + '.join(terms)} · {sectors} sector{'s' if sectors != 1 else ''}{extra}")
             return
         sectors = len({c["sector"] for c in self.companies})
         self.status_var.set(
@@ -446,6 +677,13 @@ class CompaniesTab(ttk.Frame):
             # above deliberately keeps it for the next refresh.
             self._sector_open = {}
 
+        # City filter options always mirror the loaded CSV; selections for
+        # cities that disappeared are dropped so the filter never hides
+        # everything by accident.
+        self._city_options = company_city_options(self.companies)
+        self._city_filter &= {key for key, _name in self._city_options}
+        self._update_city_button()
+
         self._update_status()
         self._render()
 
@@ -455,14 +693,19 @@ class CompaniesTab(ttk.Frame):
         self._sector_blocks = []
 
         rows = self._matching_companies()
-        searching = self._is_searching()
-        auto_expand = searching and len(rows) <= self.SEARCH_AUTO_EXPAND_LIMIT
+        filtering = self._is_filtering()
+        auto_expand = filtering and len(rows) <= self.SEARCH_AUTO_EXPAND_LIMIT
         if not rows:
             msg = "No company data to display."
             path = self._companies_csv_path()
             query = self.search_var.get().strip()
-            if self.companies and query:
-                msg = f"No companies match “{query}”."
+            terms = []
+            if query:
+                terms.append(f"“{query}”")
+            if self._city_filter:
+                terms.append(self._city_filter_label())
+            if self.companies and terms:
+                msg = f"No companies match {' + '.join(terms)}."
             elif not path.exists():
                 msg = (
                     f"Could not find:\n{path}\n\n"
@@ -480,15 +723,15 @@ class CompaniesTab(ttk.Frame):
         # Prune sectors that vanished from the CSV (and default new ones
         # to collapsed), so stale state cannot reopen a re-added sector.
         # While filtering, keep the state of hidden sectors so clearing
-        # the search restores what was open before.
-        if not searching:
+        # the filter restores what was open before.
+        if not filtering:
             self._sector_open = {s: self._sector_open.get(s, False) for s in grouped}
 
         for sector, items in grouped.items():
-            # Search results expand automatically only while there are few
+            # Filter results expand automatically only while there are few
             # matches; otherwise the sector headers (with counts) are the
             # result list and open on demand.
-            if searching:
+            if filtering:
                 is_open = auto_expand
             else:
                 is_open = self._sector_open.get(sector, False)
@@ -610,13 +853,16 @@ class CompaniesTab(ttk.Frame):
         )
         name_lbl.pack(fill="x", anchor="w")
 
-        # Subtext: Entity in IND sponsor list and KVK
+        # Subtext: Entity in IND sponsor list, KVK and city/cities
         entity = item.get("entity") or "—"
         kvk = item.get("kvk") or "—"
         sub_lines = [
             f"IND sponsor: {entity}",
             f"KVK: {kvk}",
         ]
+        cities = company_cities(item)
+        if cities:
+            sub_lines.append(f"City: {', '.join(cities)}")
         sub_lbl = tk.Label(
             card,
             text="\n".join(sub_lines),
@@ -678,15 +924,15 @@ class CompaniesTab(ttk.Frame):
                 card.grid(row=r, column=c, sticky="nsew", padx=6, pady=6)
 
     def _toggle_sector(self, sector):
-        # Use the body's actual visibility: while searching, expansion is
+        # Use the body's actual visibility: while filtering, expansion is
         # derived from the match count rather than _sector_open.
         is_open = self._sector_open.get(sector, False)
         for block in self._sector_blocks:
             if block["sector"] == sector:
                 is_open = bool(block["body"].winfo_manager())
                 break
-        # Search-time clicks are temporary: the next keystroke re-renders.
-        self._set_sector_state(sector, not is_open, remember=not self._is_searching())
+        # Filter-time clicks are temporary: the next keystroke re-renders.
+        self._set_sector_state(sector, not is_open, remember=not self._is_filtering())
 
     def expand_all(self):
         """Open every sector (building its cards) and reflow the layout."""
